@@ -36,6 +36,14 @@ service cloud.firestore {
         && request.auth.token.email == 'kiransoodyall03@gmail.com';
     }
 
+    // The paid subscription tiers. A venue on any of these has an active plan;
+    // 'trial' (or unset) does not. Mirrors TIER_ORDER in
+    // src/hooks/useSubscription.js. Publishing is gated on this server-side so
+    // a client can't bypass the dashboard's check.
+    function isPaidTier(tier) {
+      return tier == 'starter' || tier == 'pro' || tier == 'enterprise';
+    }
+
     // =========================================================
     // USERS COLLECTION
     // =========================================================
@@ -69,10 +77,37 @@ service cloud.firestore {
           || resource.data.published == true
           || isAdmin());
 
-      // Owners can update/delete only venues they own.
-      allow update, delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
-      // Users can only create a venue if they set themselves as the owner.
-      allow create: if request.auth != null && request.resource.data.ownerId == request.auth.uid;
+      // Owners can delete only venues they own.
+      allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
+
+      // Owners can update only venues they own, subject to two server-side
+      // guards that back the dashboard's client-side gating:
+      //   1. subscriptionTier is server-owned — set exclusively by the
+      //      Paystack webhook (Admin SDK, which bypasses these rules). An
+      //      owner can never change it, so they can't self-upgrade to unlock
+      //      the publish gate below.
+      //   2. Publishing is a paid feature: a venue may flip published
+      //      false → true only while on an active paid plan. Unpublishing and
+      //      ordinary content edits are always allowed.
+      allow update: if request.auth != null
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('subscriptionTier', 'trial')
+           == resource.data.get('subscriptionTier', 'trial')
+        && (
+          !(resource.data.get('published', false) == false
+            && request.resource.data.get('published', false) == true)
+          || isPaidTier(resource.data.get('subscriptionTier', 'trial'))
+        );
+
+      // A user can only create a venue they own, and it must start
+      // unpublished on the free trial — the Paystack webhook is the only
+      // thing that upgrades the tier or publishes, so this blocks a client
+      // seeding a paid/published venue directly.
+      allow create: if request.auth != null
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.get('published', false) == false
+        && request.resource.data.get('subscriptionTier', 'trial') == 'trial';
 
       // --- VIP RESERVATIONS SUBCOLLECTION ---
       match /reservations/{reservationId} {

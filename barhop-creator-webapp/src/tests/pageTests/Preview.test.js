@@ -53,23 +53,21 @@ describe('Preview Page - tier-gated publish toggle', () => {
     const venues = [venue];
     getVenuesByOwner.mockResolvedValue(venues);
     render(<Preview />);
-    await screen.findByTestId('publish-toggle-button');
+    // Always present once a venue is selected, regardless of publish gate.
+    await screen.findByText('Optimize Card');
   };
 
-  it('blocks publishing on trial with the upgrade toast', async () => {
+  it('gives a trial venue no publish control — only a route to plans', async () => {
     await renderWithVenue(buildVenue());
 
-    const button = screen.getByTestId('publish-toggle-button');
-    expect(button).toHaveAttribute('aria-disabled', 'true');
-    expect(button).toHaveTextContent('Publish to App');
+    // No working publish button exists for a non-subscriber.
+    expect(
+      screen.queryByTestId('publish-toggle-button')
+    ).not.toBeInTheDocument();
 
-    fireEvent.click(button);
-
-    await waitFor(() =>
-      expect(mockShowError).toHaveBeenCalledWith(
-        'You must subscribe to the Starter Plan to publish your venue to the consumer swipe deck.'
-      )
-    );
+    const upgrade = screen.getByTestId('publish-upgrade-link');
+    expect(upgrade).toHaveTextContent('Subscribe to Publish');
+    expect(upgrade).toHaveAttribute('href', '/plans');
     expect(updateVenue).not.toHaveBeenCalled();
   });
 

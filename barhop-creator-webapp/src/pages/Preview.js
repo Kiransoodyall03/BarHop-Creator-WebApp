@@ -218,26 +218,32 @@ function Preview() {
                 >
                   Optimize Card
                 </a>
-                {/* Styled disabled (not the disabled attribute) so the
-                    click still fires the upgrade toast when tier-locked. */}
-                <button
-                  type="button"
-                  data-testid="publish-toggle-button"
-                  aria-disabled={publishLocked}
-                  className={brandButton(
-                    'primary',
-                    'md',
-                    `flex-1 ${publishLocked ? 'cursor-not-allowed opacity-50 hover:brightness-100' : ''}`
-                  )}
-                  onClick={handleTogglePublish}
-                >
-                  {publishLocked && (
+                {/* Publishing is a paid feature. A non-subscriber gets no
+                    publish control at all — only a route to the plans page —
+                    so a card can never go live without an active plan. An
+                    already-published card can always be taken down. */}
+                {publishLocked ? (
+                  <a
+                    href="/plans"
+                    data-testid="publish-upgrade-link"
+                    className={brandButton('primary', 'md', 'flex-1')}
+                  >
                     <LockClosedIcon className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  {selectedVenue.published
-                    ? 'Unpublish Card'
-                    : 'Publish to App'}
-                </button>
+                    Subscribe to Publish
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="publish-toggle-button"
+                    aria-disabled="false"
+                    className={brandButton('primary', 'md', 'flex-1')}
+                    onClick={handleTogglePublish}
+                  >
+                    {selectedVenue.published
+                      ? 'Unpublish Card'
+                      : 'Publish to App'}
+                  </button>
+                )}
               </div>
             </div>
           )}

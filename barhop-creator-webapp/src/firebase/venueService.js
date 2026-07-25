@@ -6,6 +6,7 @@ import {
   query,
   where,
   orderBy,
+  getDoc,
   getDocs,
   deleteDoc,
   updateDoc,
@@ -88,6 +89,11 @@ export async function createVenue(venueData, ownerId) {
 
   await setDoc(venueRef, venueDoc);
   return venueId;
+}
+
+export async function getVenueById(venueId) {
+  const snap = await getDoc(doc(db, 'venues', venueId));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
 export async function getVenuesByOwner(ownerId) {

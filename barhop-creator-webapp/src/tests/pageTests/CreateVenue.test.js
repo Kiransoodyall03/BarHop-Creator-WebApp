@@ -1,17 +1,20 @@
-﻿import React from 'react';
+import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
 import CreateVenue from '../../pages/CreateVenue';
 import { useAuth } from '../../context/AuthContext';
 import { useError } from '../../context/ErrorContext';
 import { createVenue, uploadVenueImages } from '../../firebase/venueService';
+import { searchFoursquarePlaces } from '../../firebase/foursquareService';
 
 // --- Mocks ---
 jest.mock('../../context/AuthContext');
 jest.mock('../../context/ErrorContext');
 jest.mock('../../firebase/venueService');
+jest.mock('../../firebase/foursquareService');
 
-// 100% Manual Mock for React Router
+// 100% Manual Mock for React Router. useParams returns {} so the wizard
+// starts in create mode (no venue to load).
 const mockNavigate = jest.fn();
 jest.mock(
   'react-router-dom',
@@ -20,6 +23,7 @@ jest.mock(
       return <div>{children}</div>;
     },
     useNavigate: () => mockNavigate,
+    useParams: () => ({}),
     // CreateVenue reads the active venue's tier for feature gating; no
     // venue in these tests → premium styling renders locked.
     useOutletContext: () => ({ activeVenue: null }),
@@ -39,12 +43,23 @@ jest.mock(
     }
 );
 
-// Mock dynamic Firebase Firestore imports used in the component
+// venueService is auto-mocked, but Jest still evaluates the real module to
+// derive the mock shape — and its top-level `getFirestore()` throws without
+// an initialized app. Stub the SDK so that evaluation is inert.
 jest.mock('firebase/firestore', () => ({
   getFirestore: jest.fn(),
   doc: jest.fn(),
-  updateDoc: jest.fn(),
+  collection: jest.fn(),
+  query: jest.fn(),
+  where: jest.fn(),
+  orderBy: jest.fn(),
+  getDoc: jest.fn(),
+  getDocs: jest.fn(),
   setDoc: jest.fn(),
+  updateDoc: jest.fn(),
+  deleteDoc: jest.fn(),
+  addDoc: jest.fn(),
+  Timestamp: { now: jest.fn() },
 }));
 
 describe('CreateVenue Component - B2B Wizard', () => {
@@ -63,6 +78,11 @@ describe('CreateVenue Component - B2B Wizard', () => {
       showError: mockShowError,
       showSuccess: mockShowSuccess,
     });
+    // Every advance past Step 1 requires a confirmed Foursquare place, so
+    // the search always returns one match to select.
+    searchFoursquarePlaces.mockResolvedValue([
+      { placeId: 'fsq-1', name: 'Test Club', address: '123 Main St' },
+    ]);
   });
 
   const renderComponent = () =>
@@ -72,6 +92,17 @@ describe('CreateVenue Component - B2B Wizard', () => {
       </BrowserRouter>
     );
 
+  // Confirms ownership on Foursquare — sets placeId (required to leave
+  // Step 1) and prefills the venue name + address from the match.
+  const confirmFoursquarePlace = async () => {
+    fireEvent.change(screen.getByPlaceholderText(/Search by name/i), {
+      target: { value: 'Test Club' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Search Foursquare/i }));
+    const result = await screen.findByText('Test Club');
+    fireEvent.click(result.closest('button'));
+  };
+
   it('renders Step 1 (Identity) initially', () => {
     renderComponent();
     expect(screen.getByText(/Venue Identity & Contact/i)).toBeInTheDocument();
@@ -79,36 +110,46 @@ describe('CreateVenue Component - B2B Wizard', () => {
     expect(screen.getByTestId('mock-venue-preview')).toBeInTheDocument();
   });
 
-  it('allows navigation between steps using Next and Back buttons', () => {
+  it('allows navigation between steps using Next and Back buttons', async () => {
     renderComponent();
+    await confirmFoursquarePlace();
 
-    // Currently on Step 1. Click Next -> Step 2
-    const nextBtn = screen.getByText(/Next/i);
-    fireEvent.click(nextBtn);
+    // Step 1 -> Step 2
+    fireEvent.click(screen.getByText(/Next/i));
     expect(screen.getByText(/Venue Categories/i)).toBeInTheDocument();
 
-    // Click Next -> Step 3
+    // Step 2 -> Step 3
     fireEvent.click(screen.getByText(/Next/i));
     expect(screen.getByText(/High-Resolution Media/i)).toBeInTheDocument();
 
-    // Click Back -> Step 2
-    const backBtn = screen.getByRole('button', { name: 'Back' });
-    fireEvent.click(backBtn);
+    // Step 3 -> back to Step 2
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByText(/Venue Categories/i)).toBeInTheDocument();
+  });
+
+  it('blocks leaving Step 1 until a Foursquare place is confirmed', () => {
+    renderComponent();
+
+    fireEvent.click(screen.getByText(/Next/i));
+
+    expect(mockShowError).toHaveBeenCalledWith(
+      'Find and select your venue on Foursquare to confirm ownership.'
+    );
+    // Still on Step 1.
+    expect(screen.getByText(/Venue Identity & Contact/i)).toBeInTheDocument();
   });
 
   it('triggers validation error if required fields are missing on submit', async () => {
     renderComponent();
+    await confirmFoursquarePlace();
 
-    // Skip to Step 4 without filling anything out
-    fireEvent.click(screen.getByText(/Next/i)); // To Step 2
-    fireEvent.click(screen.getByText(/Next/i)); // To Step 3
-    fireEvent.click(screen.getByText(/Next/i)); // To Step 4
+    // Advance to Step 4 without a category, phone, or image.
+    fireEvent.click(screen.getByText(/Next/i)); // -> Step 2
+    fireEvent.click(screen.getByText(/Next/i)); // -> Step 3
+    fireEvent.click(screen.getByText(/Next/i)); // -> Step 4
 
-    // Click Launch Venue
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
-    // Should catch the empty fields
     expect(mockShowError).toHaveBeenCalledWith(
       'Please fill in Title, Address, Phone, and at least one Category.'
     );
@@ -120,13 +161,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
     uploadVenueImages.mockResolvedValueOnce(['https://mock-image.com/1.jpg']);
 
     renderComponent();
-
-    fireEvent.change(screen.getByPlaceholderText(/Venue Name/i), {
-      target: { value: 'Test Club' },
-    });
-    fireEvent.change(screen.getByPlaceholderText(/Full Address/i), {
-      target: { value: '123 Main St' },
-    });
+    await confirmFoursquarePlace();
     fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
       target: { value: '555-0000' },
     });
@@ -164,21 +199,14 @@ describe('CreateVenue Component - B2B Wizard', () => {
 
   it('triggers validation error if no images are uploaded', async () => {
     renderComponent();
-
-    // Fill Step 1
-    fireEvent.change(screen.getByPlaceholderText(/Venue Name/i), {
-      target: { value: 'Test Club' },
-    });
-    fireEvent.change(screen.getByPlaceholderText(/Full Address/i), {
-      target: { value: '123 Main St' },
-    });
+    await confirmFoursquarePlace();
     fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
       target: { value: '555-0000' },
     });
     fireEvent.click(screen.getByText(/Next/i));
 
     // Fill Step 2
-    fireEvent.click(screen.getByText('Club')); // Select Category
+    fireEvent.click(screen.getByText('Club'));
     fireEvent.click(screen.getByText(/Next/i));
 
     // Skip Step 3 (Images)
@@ -187,7 +215,6 @@ describe('CreateVenue Component - B2B Wizard', () => {
     // Submit at Step 4
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
-    // Should catch the missing image
     expect(mockShowError).toHaveBeenCalledWith(
       'Please upload at least one image.'
     );
@@ -202,13 +229,8 @@ describe('CreateVenue Component - B2B Wizard', () => {
 
     renderComponent();
 
-    // --- STEP 1 ---
-    fireEvent.change(screen.getByPlaceholderText(/Venue Name/i), {
-      target: { value: 'Test Club' },
-    });
-    fireEvent.change(screen.getByPlaceholderText(/Full Address/i), {
-      target: { value: '123 Main St' },
-    });
+    // --- STEP 1 --- (name + address come from the Foursquare match)
+    await confirmFoursquarePlace();
     fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
       target: { value: '555-0000' },
     });
@@ -219,7 +241,6 @@ describe('CreateVenue Component - B2B Wizard', () => {
     fireEvent.click(screen.getByText(/Next/i));
 
     // --- STEP 3 ---
-    // Mock a file upload
     const file = new File(['dummy content'], 'test.png', { type: 'image/png' });
     const fileInput = document.getElementById('image-upload-0');
     fireEvent.change(fileInput, { target: { files: [file] } });
@@ -230,11 +251,10 @@ describe('CreateVenue Component - B2B Wizard', () => {
       target: { value: 'https://ig.com/test' },
     });
 
-    // Submit
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
     await waitFor(() => {
-      // 1. Verifies the venue document was created with the right core payload
+      // 1. Venue document created with the right core payload.
       expect(createVenue).toHaveBeenCalledWith(
         expect.objectContaining({
           name: 'Test Club',
@@ -248,15 +268,13 @@ describe('CreateVenue Component - B2B Wizard', () => {
         }),
         'user123'
       );
-
-      // 2. Verifies images were uploaded
-      expect(uploadVenueImages).toHaveBeenCalled();
-
-      // 3. Verifies success toast and routing
-      expect(mockShowSuccess).toHaveBeenCalledWith(
-        'Venue created successfully!'
-      );
-      expect(mockNavigate).toHaveBeenCalledWith('/dashboard');
     });
+
+    // 2. Images were uploaded.
+    expect(uploadVenueImages).toHaveBeenCalled();
+
+    // 3. Success toast and routing.
+    expect(mockShowSuccess).toHaveBeenCalledWith('Venue created successfully!');
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard');
   });
 });

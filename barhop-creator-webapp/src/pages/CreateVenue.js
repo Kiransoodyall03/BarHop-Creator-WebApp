@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useNavigate, useOutletContext } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import {
   ArrowLeftIcon,
   CheckBadgeIcon,
@@ -8,13 +8,19 @@ import {
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 import { useAuth } from '../context/AuthContext';
-import { createVenue, uploadVenueImages } from '../firebase/venueService';
+import {
+  createVenue,
+  getVenueById,
+  updateVenue,
+  uploadVenueImages,
+} from '../firebase/venueService';
 import { searchFoursquarePlaces } from '../firebase/foursquareService';
 import VenueCardPreview from '../components/VenueCardPreview';
 import FeatureLocked from '../components/FeatureLocked';
 import {
   BrandInput,
   BrandLabel,
+  BrandSpinner,
   BrandTextarea,
   PageShell,
   PANEL,
@@ -29,10 +35,71 @@ import { useSubscription } from '../hooks/useSubscription';
 const stepTitleClass =
   'font-display text-2xl font-bold tracking-tight text-white sm:text-3xl';
 
+const EMPTY_HOURS = {
+  monday: { open: '', close: '', closed: false },
+  tuesday: { open: '', close: '', closed: false },
+  wednesday: { open: '', close: '', closed: false },
+  thursday: { open: '', close: '', closed: false },
+  friday: { open: '', close: '', closed: false },
+  saturday: { open: '', close: '', closed: false },
+  sunday: { open: '', close: '', closed: false },
+};
+
+const EMPTY_VENUE = {
+  placeId: '', // Foursquare fsq_place_id — set once ownership is confirmed
+  title: '',
+  address: '',
+  phone: '',
+  website: '',
+  categories: [], // Up to MAX_CATEGORIES; first one is the primary
+  description: '',
+  cardBorderStyle: 'default',
+  socialLinks: {
+    instagram: '',
+    facebook: '',
+    tiktok: '',
+  },
+  hours: EMPTY_HOURS,
+};
+
+// Maps a persisted venue doc back onto the wizard's form shape. The
+// consumer app stores the primary category singular (`category`) and the
+// full set (`categories`); read whichever is populated.
+const venueToForm = (v) => ({
+  placeId: v.placeId || '',
+  title: v.name || v.title || '',
+  address: v.address || '',
+  phone: v.phone || '',
+  website: v.website || '',
+  categories:
+    v.categories && v.categories.length > 0
+      ? v.categories
+      : v.category
+        ? [v.category]
+        : [],
+  description: v.description || '',
+  cardBorderStyle: v.cardBorderStyle || 'default',
+  socialLinks: {
+    instagram: '',
+    facebook: '',
+    tiktok: '',
+    ...(v.socialLinks || {}),
+  },
+  hours: v.hours && Object.keys(v.hours).length > 0 ? v.hours : EMPTY_HOURS,
+});
+
 function CreateVenue() {
   const { currentUser } = useAuth();
   const navigate = useNavigate();
   const { showError, showSuccess } = useError();
+  // Editing an existing card (or resuming a draft) when the route carries
+  // an :id. `venueId` is the doc we read from and write back to; it also
+  // gets set mid-create the first time a draft is saved, so every later
+  // save updates that same doc instead of spawning duplicates.
+  const params = useParams();
+  const [venueId, setVenueId] = useState(params.id || null);
+  const isEdit = Boolean(venueId);
+
   // Tier comes from the owner's existing venue (first-time creators
   // have none → trial → premium styling stays locked).
   const { activeVenue } = useOutletContext() || {};
@@ -41,35 +108,43 @@ function CreateVenue() {
   );
 
   const [currentStep, setCurrentStep] = useState(1);
-  const [loading, setLoading] = useState(false);
-  const [imageFiles, setImageFiles] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [loadingVenue, setLoadingVenue] = useState(Boolean(params.id));
 
-  // Aligned perfectly with types.ts
-  const [venueData, setVenueData] = useState({
-    placeId: '', // Foursquare fsq_place_id — set once ownership is confirmed
-    title: '',
-    address: '',
-    phone: '',
-    website: '',
-    categories: [], // Up to MAX_CATEGORIES; first one is the primary
-    images: [],
-    description: '',
-    cardBorderStyle: 'default',
-    socialLinks: {
-      instagram: '',
-      facebook: '',
-      tiktok: '',
-    },
-    hours: {
-      monday: { open: '', close: '', closed: false },
-      tuesday: { open: '', close: '', closed: false },
-      wednesday: { open: '', close: '', closed: false },
-      thursday: { open: '', close: '', closed: false },
-      friday: { open: '', close: '', closed: false },
-      saturday: { open: '', close: '', closed: false },
-      sunday: { open: '', close: '', closed: false },
-    },
-  });
+  // The card's images, in display order. Existing images carry a Cloudinary
+  // `url` only; newly-picked ones also carry the `file` awaiting upload. A
+  // save uploads just the files, keeps the urls, and preserves order.
+  const [images, setImages] = useState([]);
+
+  const [venueData, setVenueData] = useState(EMPTY_VENUE);
+
+  // Prefill from the existing doc when editing / resuming a draft. This is
+  // what makes "Save Draft → come back later" actually restore the card
+  // (previously the edit route rendered a blank wizard).
+  useEffect(() => {
+    if (!params.id) return;
+    let alive = true;
+    (async () => {
+      try {
+        const venue = await getVenueById(params.id);
+        if (!alive) return;
+        if (venue) {
+          setVenueData(venueToForm(venue));
+          setImages((venue.images || []).map((url) => ({ url })));
+        } else {
+          showError('That card no longer exists — starting a new one.');
+          setVenueId(null);
+        }
+      } catch (error) {
+        showError('Failed to load this card for editing.');
+      } finally {
+        if (alive) setLoadingVenue(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [params.id, showError]);
 
   const updateVenueData = (field, value) => {
     setVenueData((prev) => ({
@@ -78,25 +153,106 @@ function CreateVenue() {
     }));
   };
 
-  const handleSaveDraft = async () => {
+  // Uploads any newly-picked files and returns the final ordered url list,
+  // interleaving freshly-uploaded urls back into their original slots.
+  const resolveImageUrls = useCallback(
+    async (targetId) => {
+      const newFiles = images.filter((i) => i.file).map((i) => i.file);
+      const uploaded = newFiles.length
+        ? await uploadVenueImages(newFiles, targetId)
+        : [];
+      let next = 0;
+      return images.map((i) => (i.file ? uploaded[next++] : i.url));
+    },
+    [images]
+  );
+
+  // The single save path for both "Save Draft" and "Launch Venue". A draft
+  // is just an unpublished venue, so both write the same doc — `strict`
+  // only decides how much we validate first and where we go afterwards.
+  const persistVenue = async ({ strict }) => {
+    if (strict) {
+      if (!venueData.placeId) {
+        showError('Confirm your venue on Foursquare in Step 1 to launch.');
+        setCurrentStep(1);
+        return;
+      }
+      if (
+        !venueData.title ||
+        !venueData.address ||
+        venueData.categories.length === 0 ||
+        !venueData.phone
+      ) {
+        showError(
+          'Please fill in Title, Address, Phone, and at least one Category.'
+        );
+        return;
+      }
+      if (images.length === 0) {
+        showError('Please upload at least one image.');
+        return;
+      }
+    } else if (!venueData.title.trim()) {
+      showError('Add a venue name before saving a draft.');
+      return;
+    }
+
+    setSaving(true);
     try {
-      const { getFirestore, doc, setDoc } = await import('firebase/firestore');
-      const db = getFirestore();
-      const draftId = `draft_${currentUser.uid}_${Date.now()}`;
-
-      await setDoc(doc(db, 'venue_drafts', draftId), {
-        ...venueData,
+      const corePayload = {
+        placeId: venueData.placeId,
         name: venueData.title,
-        ownerId: currentUser.uid,
-        currentStep,
-        status: 'draft',
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
+        // First selection doubles as the primary category (the consumer
+        // app still reads the singular field).
+        category: venueData.categories[0] || '',
+        categories: venueData.categories,
+        address: venueData.address,
+        phone: venueData.phone,
+        website: venueData.website,
+        description: venueData.description,
+        cardBorderStyle: venueData.cardBorderStyle,
+        socialLinks: venueData.socialLinks,
+        hours: venueData.hours,
+      };
 
-      showSuccess('Draft saved successfully!');
+      // Reuse the existing doc when we have one (edit or a resaved draft),
+      // otherwise create it — a new draft creates an unpublished venue.
+      let targetId = venueId;
+      if (targetId) {
+        await updateVenue(targetId, corePayload);
+      } else {
+        targetId = await createVenue(
+          { ...corePayload, images: [] },
+          currentUser.uid
+        );
+        setVenueId(targetId);
+      }
+
+      const finalImages = await resolveImageUrls(targetId);
+      await updateVenue(targetId, { images: finalImages });
+      // Reflect the now-uploaded urls locally so a later save in the same
+      // session doesn't re-upload the same files.
+      setImages(finalImages.map((url) => ({ url })));
+
+      if (strict) {
+        showSuccess(
+          isEdit ? 'Venue updated successfully!' : 'Venue created successfully!'
+        );
+        navigate('/dashboard');
+      } else {
+        showSuccess('Draft saved.');
+        // Put the new id in the URL so this becomes a resumable edit and
+        // subsequent saves target the same doc.
+        if (!venueId) navigate(`/venue/edit/${targetId}`, { replace: true });
+      }
     } catch (error) {
-      showError('Failed to save draft. Please try again.');
+      showError(
+        strict
+          ? `Failed to save venue: ${error.message}`
+          : 'Failed to save draft. Please try again.'
+      );
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -114,74 +270,24 @@ function CreateVenue() {
     if (currentStep > 1) setCurrentStep((prev) => prev - 1);
   };
 
-  const handleSubmit = async () => {
-    if (!venueData.placeId) {
-      showError('Confirm your venue on Foursquare in Step 1 to launch.');
-      setCurrentStep(1);
-      return;
-    }
+  if (loadingVenue) {
+    return (
+      <div className="flex min-h-screen flex-1 flex-col items-center justify-center gap-4 bg-brand-ink p-12">
+        <BrandSpinner />
+        <p className="font-mono text-sm text-white/70">Loading your card…</p>
+      </div>
+    );
+  }
 
-    if (
-      !venueData.title ||
-      !venueData.address ||
-      venueData.categories.length === 0 ||
-      !venueData.phone
-    ) {
-      showError(
-        'Please fill in Title, Address, Phone, and at least one Category.'
-      );
-      return;
-    }
-
-    if (imageFiles.length === 0) {
-      showError('Please upload at least one image.');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      // Step 1: Create B2B venue document
-      const venueId = await createVenue(
-        {
-          ...venueData,
-          name: venueData.title,
-          // First selection doubles as the primary category (the
-          // consumer app still reads the singular field).
-          category: venueData.categories[0] || '',
-          images: [], // Populated after upload
-        },
-        currentUser.uid
-      );
-
-      // Step 2: Upload images
-      let imageUrls = [];
-      if (imageFiles.length > 0) {
-        imageUrls = await uploadVenueImages(imageFiles, venueId);
-      }
-
-      // Step 3: Update document with URLs
-      const { getFirestore, doc, updateDoc } =
-        await import('firebase/firestore');
-      const db = getFirestore();
-      await updateDoc(doc(db, 'venues', venueId), {
-        images: imageUrls,
-      });
-
-      showSuccess('Venue created successfully!');
-      navigate('/dashboard');
-    } catch (error) {
-      showError(`Failed to create venue: ${error.message}`);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Preview reads image src strings off venueData.images; feed it the live
+  // display urls without keeping images inside the form state.
+  const previewData = { ...venueData, images: images.map((i) => i.url) };
 
   return (
     <PageShell rings={RING_SETS.split} width="max-w-7xl">
       <div className="flex gap-8 max-lg:flex-col">
         <div className="flex w-1/2 items-center justify-center max-lg:w-full">
-          <VenueCardPreview venueData={venueData} currentStep={currentStep} />
+          <VenueCardPreview venueData={previewData} currentStep={currentStep} />
         </div>
 
         <div
@@ -218,7 +324,8 @@ function CreateVenue() {
             <button
               type="button"
               className={brandButton('outline', 'sm', 'shrink-0')}
-              onClick={handleSaveDraft}
+              onClick={() => persistVenue({ strict: false })}
+              disabled={saving}
             >
               Save Draft
             </button>
@@ -237,11 +344,7 @@ function CreateVenue() {
             />
           )}
           {currentStep === 3 && (
-            <Step3Images
-              updateVenueData={updateVenueData}
-              imageFiles={imageFiles}
-              setImageFiles={setImageFiles}
-            />
+            <Step3Images images={images} setImages={setImages} />
           )}
           {currentStep === 4 && (
             <Step4Operations
@@ -273,10 +376,16 @@ function CreateVenue() {
               <button
                 type="button"
                 className={brandButton('primary', 'lg')}
-                onClick={handleSubmit}
-                disabled={loading}
+                onClick={() => persistVenue({ strict: true })}
+                disabled={saving}
               >
-                {loading ? 'Creating Profile...' : 'Launch Venue'}
+                {saving
+                  ? isEdit
+                    ? 'Saving…'
+                    : 'Creating Profile...'
+                  : isEdit
+                    ? 'Save Changes'
+                    : 'Launch Venue'}
               </button>
             )}
           </div>
@@ -368,7 +477,7 @@ function Step1Identity({ venueData, updateVenueData }) {
           </div>
           <BrandInput
             type="text"
-            placeholder="Venue name (e.g. The Living Room)"
+            placeholder="Search by name (e.g. The Living Room)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -504,13 +613,18 @@ function Step2Category({ venueData, updateVenueData }) {
   );
 }
 
-function Step3Images({ updateVenueData, imageFiles, setImageFiles }) {
+// Renders up to four image slots off the unified `images` model (each item
+// is an existing `{ url }` or a freshly-picked `{ url, file }`). New picks
+// get an object URL just for the thumbnail; the File rides along until a
+// save uploads it. Existing images already carry their Cloudinary url, so
+// editing a card no longer starts from an empty gallery.
+function Step3Images({ images, setImages }) {
   const [uploadError, setUploadError] = useState('');
 
   const handleImageUpload = (e) => {
     const files = Array.from(e.target.files);
     setUploadError('');
-    const remainingSlots = 4 - imageFiles.length;
+    const remainingSlots = 4 - images.length;
     const filesToAdd = files.slice(0, remainingSlots);
 
     if (files.length > remainingSlots) {
@@ -519,21 +633,14 @@ function Step3Images({ updateVenueData, imageFiles, setImageFiles }) {
       );
     }
 
-    const newImageFiles = [...imageFiles, ...filesToAdd];
-    setImageFiles(newImageFiles);
-    updateVenueData(
-      'images',
-      newImageFiles.map((file) => URL.createObjectURL(file))
-    );
+    setImages([
+      ...images,
+      ...filesToAdd.map((file) => ({ url: URL.createObjectURL(file), file })),
+    ]);
   };
 
   const removeImage = (index) => {
-    const newImageFiles = imageFiles.filter((_, i) => i !== index);
-    setImageFiles(newImageFiles);
-    updateVenueData(
-      'images',
-      newImageFiles.map((file) => URL.createObjectURL(file))
-    );
+    setImages(images.filter((_, i) => i !== index));
   };
 
   return (
@@ -553,10 +660,10 @@ function Step3Images({ updateVenueData, imageFiles, setImageFiles }) {
       <div className="grid grid-cols-2 gap-4">
         {[0, 1, 2, 3].map((index) => (
           <div key={`image-${index}`} className="aspect-square">
-            {imageFiles[index] ? (
+            {images[index] ? (
               <div className="relative h-full w-full overflow-hidden rounded-xl border border-white/15">
                 <img
-                  src={URL.createObjectURL(imageFiles[index])}
+                  src={images[index].url}
                   alt={`Upload ${index}`}
                   className="h-full w-full object-cover"
                 />
