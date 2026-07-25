@@ -21,6 +21,21 @@ exports.refreshDistrictVenues =
   require("./refreshDistrictVenues").refreshDistrictVenues;
 
 // ==============================
+//  CONSUMER APP (mobile) FUNCTIONS
+// ==============================
+
+// These belong to the consumer mobile app but deploy from THIS repo's
+// functions codebase — the shared Firebase project has a single deployable
+// functions source. Source of truth is BarHop-MobileApp/cloud-functions;
+// keep these copies in sync. Required AFTER initializeApp so the Admin SDK
+// is ready. Deploy SCOPED — never `--only functions`, which would delete
+// the other functions in the project:
+//   firebase deploy --only functions:redeemVoucher
+//   firebase deploy --only functions:revenueCatWebhook
+exports.redeemVoucher = require("./redeemVoucher").redeemVoucher;
+exports.revenueCatWebhook = require("./revenueCatWebhook").revenueCatWebhook;
+
+// ==============================
 //  SHARED CONFIG
 // ==============================
 
