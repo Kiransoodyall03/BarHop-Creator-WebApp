@@ -1,16 +1,33 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArrowPathIcon,
   ArrowRightOnRectangleIcon,
+  ClipboardDocumentCheckIcon,
+  ClipboardDocumentIcon,
   MagnifyingGlassIcon,
+  PauseCircleIcon,
+  PlayCircleIcon,
+  TicketIcon,
+  TrashIcon,
 } from '@heroicons/react/24/outline';
 import { getFirestore, collection, doc, onSnapshot } from 'firebase/firestore';
 import { getAdminRevenue } from '../firebase/adminService';
+import {
+  createVoucherCode,
+  deleteVoucherCode,
+  generateCode,
+  setVoucherActive,
+  subscribeToVoucherCodes,
+  voucherStatus,
+} from '../firebase/voucherService';
 import { logout } from '../firebase/authService';
 import { useError } from '../context/ErrorContext';
 import {
   BrandInput,
+  BrandLabel,
   BrandSpinner,
+  BrandButton,
   chipClasses,
   PageHeading,
   PageShell,
@@ -19,6 +36,7 @@ import {
   PanelTitle,
   RING_SETS,
   SegmentedRule,
+  WELL,
   brandButton,
 } from '../components/ui/Brand';
 
@@ -457,9 +475,403 @@ function RevenueTab() {
   );
 }
 
+// --- Vouchers tab (generate & retire Pro giveaway codes) ---
+
+const BLANK_VOUCHER = {
+  code: '',
+  months: '1',
+  maxRedemptions: '1',
+  campaign: '',
+  expires: '',
+};
+
+// Copy button with a transient confirmation — codes get pasted into DMs and
+// story slides, and retyping one by hand is how a wrong code goes out.
+function CopyCodeButton({ code }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const handleCopy = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+    } catch {
+      // Clipboard is permission-gated and unavailable over plain http; the
+      // code is on screen either way, so a failure needs no error surface.
+    }
+  }, [code]);
+
+  const Icon = copied ? ClipboardDocumentCheckIcon : ClipboardDocumentIcon;
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title={copied ? 'Copied' : `Copy ${code}`}
+      aria-label={copied ? 'Copied' : `Copy ${code}`}
+      data-testid={`copy-${code}`}
+      className={`rounded p-1.5 transition ${
+        copied
+          ? 'text-brand-green'
+          : 'text-white/45 hover:bg-white/10 hover:text-white'
+      }`}
+    >
+      <Icon className="h-4 w-4" aria-hidden="true" />
+    </button>
+  );
+}
+
+function VouchersTab() {
+  const { showError } = useError();
+  const [codes, setCodes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [form, setForm] = useState(BLANK_VOUCHER);
+  const [saving, setSaving] = useState(false);
+  const [created, setCreated] = useState(null);
+
+  useEffect(() => {
+    const unsub = subscribeToVoucherCodes(
+      (next) => {
+        setCodes(next);
+        setLoading(false);
+      },
+      () => {
+        setLoading(false);
+        showError('Could not load voucher codes. Check admin access.');
+      }
+    );
+    return unsub;
+  }, [showError]);
+
+  const setField = useCallback(
+    (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value })),
+    []
+  );
+
+  const handleGenerate = useCallback(() => {
+    setForm((f) => ({ ...f, code: generateCode() }));
+  }, []);
+
+  const handleCreate = useCallback(
+    async (e) => {
+      e.preventDefault();
+      setSaving(true);
+      setCreated(null);
+      try {
+        // A date-only input means "redeemable through the end of that day",
+        // so push the cutoff to the last moment of it rather than midnight,
+        // which would expire the code a full day early.
+        let expiresAt = null;
+        if (form.expires) {
+          const [y, m, d] = form.expires.split('-').map(Number);
+          expiresAt = new Date(y, m - 1, d, 23, 59, 59, 999);
+        }
+
+        const code = await createVoucherCode({
+          code: form.code,
+          months: form.months,
+          maxRedemptions: form.maxRedemptions,
+          campaign: form.campaign,
+          expiresAt,
+        });
+        setForm(BLANK_VOUCHER);
+        setCreated(code);
+      } catch (error) {
+        showError(error.message || 'Could not create that voucher code.');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [form, showError]
+  );
+
+  const handleToggle = useCallback(
+    async (voucher) => {
+      try {
+        await setVoucherActive(voucher.code, voucher.active === false);
+      } catch {
+        showError(`Could not update ${voucher.code}.`);
+      }
+    },
+    [showError]
+  );
+
+  const handleDelete = useCallback(
+    async (voucher) => {
+      // eslint-disable-next-line no-alert
+      if (!window.confirm(`Delete ${voucher.code}? This cannot be undone.`)) {
+        return;
+      }
+      try {
+        await deleteVoucherCode(voucher.code);
+      } catch {
+        showError(`Could not delete ${voucher.code}.`);
+      }
+    },
+    [showError]
+  );
+
+  const totals = useMemo(() => {
+    let active = 0;
+    let redemptions = 0;
+    let monthsGranted = 0;
+    codes.forEach((c) => {
+      if (voucherStatus(c).label === 'Active') active += 1;
+      const used = c.redemptionCount ?? 0;
+      redemptions += used;
+      monthsGranted += used * (c.months ?? 1);
+    });
+    return { active, redemptions, monthsGranted };
+  }, [codes]);
+
+  return (
+    <div className="flex flex-col gap-8">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-5">
+        <StatCard
+          label="Codes"
+          value={fmtNum(codes.length)}
+          hint={`${fmtNum(totals.active)} redeemable now`}
+        />
+        <StatCard label="Redemptions" value={fmtNum(totals.redemptions)} />
+        <StatCard
+          label="Pro Months Granted"
+          value={fmtNum(totals.monthsGranted)}
+          hint="Across all redemptions"
+        />
+      </div>
+
+      <div className={PANEL}>
+        <PanelTitle
+          title="New Voucher Code"
+          subtitle="Grants time-boxed consumer Pro on redemption in the mobile app. Codes are case- and dash-insensitive when redeemed."
+        />
+
+        <form onSubmit={handleCreate} className="mt-5 flex flex-col gap-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex flex-col gap-2 sm:col-span-2">
+              <BrandLabel htmlFor="voucher-code">Code</BrandLabel>
+              <div className="flex gap-2">
+                <BrandInput
+                  id="voucher-code"
+                  data-testid="voucher-code"
+                  value={form.code}
+                  onChange={setField('code')}
+                  placeholder="e.g. LAUNCHWEEK"
+                  autoComplete="off"
+                  spellCheck="false"
+                  className="uppercase"
+                />
+                <BrandButton
+                  variant="outline"
+                  size="sm"
+                  onClick={handleGenerate}
+                  data-testid="generate-code"
+                  className="shrink-0"
+                >
+                  <ArrowPathIcon className="h-4 w-4" aria-hidden="true" />
+                  Generate
+                </BrandButton>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <BrandLabel htmlFor="voucher-months">Months of Pro</BrandLabel>
+              <BrandInput
+                id="voucher-months"
+                data-testid="voucher-months"
+                type="number"
+                min="1"
+                step="1"
+                value={form.months}
+                onChange={setField('months')}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <BrandLabel htmlFor="voucher-max">Max Redemptions</BrandLabel>
+              <BrandInput
+                id="voucher-max"
+                data-testid="voucher-max"
+                type="number"
+                min="1"
+                step="1"
+                value={form.maxRedemptions}
+                onChange={setField('maxRedemptions')}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 sm:col-span-2">
+              <BrandLabel htmlFor="voucher-campaign">
+                Campaign <span className="font-normal">(optional)</span>
+              </BrandLabel>
+              <BrandInput
+                id="voucher-campaign"
+                data-testid="voucher-campaign"
+                value={form.campaign}
+                onChange={setField('campaign')}
+                placeholder="e.g. Instagram launch giveaway"
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 sm:col-span-2">
+              <BrandLabel htmlFor="voucher-expires">
+                Redeemable Until <span className="font-normal">(optional)</span>
+              </BrandLabel>
+              <BrandInput
+                id="voucher-expires"
+                data-testid="voucher-expires"
+                type="date"
+                value={form.expires}
+                onChange={setField('expires')}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <BrandButton type="submit" disabled={saving} data-testid="create-voucher">
+              <TicketIcon className="h-4 w-4" aria-hidden="true" />
+              {saving ? 'Creating…' : 'Create Code'}
+            </BrandButton>
+            {created && (
+              <p
+                className="font-mono text-sm text-brand-green"
+                data-testid="voucher-created"
+              >
+                {created} is live.
+              </p>
+            )}
+          </div>
+        </form>
+      </div>
+
+      <div className={`${PANEL} overflow-x-auto`}>
+        <PanelTitle
+          title="All Codes"
+          actions={
+            <span className="font-mono text-sm text-white/50">
+              {codes.length} total
+            </span>
+          }
+        />
+        {loading ? (
+          <div className="flex items-center justify-center py-16">
+            <BrandSpinner />
+          </div>
+        ) : codes.length === 0 ? (
+          <p className={`mt-4 ${WELL} font-mono text-sm text-white/55`}>
+            No voucher codes yet — create one above to start handing out Pro.
+          </p>
+        ) : (
+          <table className="mt-4 w-full text-left" data-testid="voucher-table">
+            <thead>
+              <tr>
+                <th className={TH}>Code</th>
+                <th className={TH}>Grants</th>
+                <th className={TH}>Redeemed</th>
+                <th className={TH}>Campaign</th>
+                <th className={TH}>Until</th>
+                <th className={TH}>Status</th>
+                <th className={`${TH} text-right`}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {codes.map((v) => {
+                const status = voucherStatus(v);
+                const used = v.redemptionCount ?? 0;
+                const paused = v.active === false;
+                return (
+                  <tr key={v.code} className={TR}>
+                    <td className={TD}>
+                      <span className="inline-flex items-center gap-1">
+                        <span className="font-bold text-white">{v.code}</span>
+                        <CopyCodeButton code={v.code} />
+                      </span>
+                    </td>
+                    <td className={TD_MUTED}>
+                      {v.months ?? 1} {(v.months ?? 1) === 1 ? 'month' : 'months'}
+                    </td>
+                    <td className={TD}>
+                      {fmtNum(used)}
+                      <span className="text-white/45">
+                        {' '}
+                        / {fmtNum(v.maxRedemptions ?? 1)}
+                      </span>
+                    </td>
+                    <td className={TD_MUTED}>{v.campaign || '—'}</td>
+                    <td className={TD_MUTED}>
+                      {v.expiresAt ? fmtTs(v.expiresAt) : 'No cutoff'}
+                    </td>
+                    <td className={TD}>
+                      <span className={chipClasses(status.tone)}>
+                        {status.label}
+                      </span>
+                    </td>
+                    <td className={`${TD} text-right`}>
+                      <span className="inline-flex justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleToggle(v)}
+                          title={paused ? `Resume ${v.code}` : `Pause ${v.code}`}
+                          aria-label={
+                            paused ? `Resume ${v.code}` : `Pause ${v.code}`
+                          }
+                          data-testid={`toggle-${v.code}`}
+                          className="rounded p-1.5 text-white/45 transition hover:bg-white/10 hover:text-white"
+                        >
+                          {paused ? (
+                            <PlayCircleIcon
+                              className="h-5 w-5"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <PauseCircleIcon
+                              className="h-5 w-5"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                        {/* Deleting a redeemed code would erase the only record
+                            of what the campaign gave away, and the Pro it
+                            already granted keeps running regardless — so
+                            retiring those is Pause, not Delete. */}
+                        {used === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(v)}
+                            title={`Delete ${v.code}`}
+                            aria-label={`Delete ${v.code}`}
+                            data-testid={`delete-${v.code}`}
+                            className="rounded p-1.5 text-white/45 transition hover:bg-brand-pink/15 hover:text-brand-pink"
+                          >
+                            <TrashIcon className="h-5 w-5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // --- Page shell ---
 
-const TABS = ['Overview', 'Venues & Owners', 'Revenue'];
+const TABS = ['Overview', 'Venues & Owners', 'Revenue', 'Vouchers'];
+
+// Tabs that render from the page-level Firestore listeners and so must wait on
+// `ready`. Revenue and Vouchers each load their own data and show their own
+// spinner, so gating them here would stall them behind an unrelated fetch.
+const LIVE_DATA_TABS = ['Overview', 'Venues & Owners'];
 
 function AdminDashboard() {
   const navigate = useNavigate();
@@ -567,7 +979,7 @@ function AdminDashboard() {
       <PageHeading
         eyebrow="Internal"
         title="Admin Console"
-        description="Live platform telemetry: venue and owner directories, Foursquare quota, and Paystack revenue."
+        description="Live platform telemetry: venue and owner directories, Foursquare quota, Paystack revenue, and Pro voucher codes."
         actions={
           <>
             <span className="inline-flex items-center gap-1.5 font-mono text-sm text-white/60">
@@ -609,7 +1021,7 @@ function AdminDashboard() {
         <SegmentedRule variant="cool" />
       </div>
 
-      {!ready && tab !== 'Revenue' ? (
+      {!ready && LIVE_DATA_TABS.includes(tab) ? (
         <div className="flex items-center justify-center py-24">
           <BrandSpinner />
         </div>
@@ -627,6 +1039,7 @@ function AdminDashboard() {
             <DirectoryTab venues={venues} users={users} />
           )}
           {tab === 'Revenue' && <RevenueTab />}
+          {tab === 'Vouchers' && <VouchersTab />}
         </>
       )}
     </PageShell>

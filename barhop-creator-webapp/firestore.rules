@@ -8,12 +8,13 @@
 // dashboard never receives analytics.
 //
 // ⚠️  A rules deploy REPLACES the entire published ruleset — there is no merge.
-// This file is the CURRENT LIVE ruleset (pulled from the console) with the
-// DISTRICTS section appended; keep it the complete set before every
-// `firebase deploy --only firestore:rules`, or whatever it omits is dropped
-// project-wide. NOTE: the mobile repo's firestore.rules.example carries newer
-// squad tier caps (pro ≤ 7 / elite uncapped) that are NOT yet live and are
-// deliberately NOT included here — deploying them is a separate decision.
+// This file is the CURRENT LIVE ruleset (pulled from the console) plus the
+// DISTRICTS, users tier-pin and VOUCHERS sections; keep it the complete set
+// before every `firebase deploy --only firestore:rules`, or whatever it omits
+// is dropped project-wide. NOTE: the mobile repo's firestore.rules.example
+// carries newer squad tier caps (pro ≤ 7 / elite uncapped) that are NOT yet
+// live and are deliberately NOT included here — deploying them is a separate
+// decision.
 // ─────────────────────────────────────────────────────────────────────────────
 
 rules_version = '2';
@@ -44,6 +45,18 @@ service cloud.firestore {
       return tier == 'starter' || tier == 'pro' || tier == 'enterprise';
     }
 
+    // True when an incoming write leaves `field` exactly as it already is —
+    // the pin used to make a field server-owned on a doc the client otherwise
+    // owns. Reads null on both sides for a create, so a client may create the
+    // doc without the field but can never introduce a value for it.
+    // NOTE: request.resource is null on a DELETE, so this denies client
+    // deletes of the doc entirely. Nothing in either app deletes a user doc
+    // (accounts are disabled, not purged), so that is the intended outcome.
+    function tierUnchanged(field) {
+      return request.resource.data.get(field, null) ==
+             (resource == null ? null : resource.data.get(field, null));
+    }
+
     // =========================================================
     // USERS COLLECTION
     // =========================================================
@@ -52,7 +65,31 @@ service cloud.firestore {
       // Admins additionally get READ access for the admin console.
       allow read: if request.auth != null
         && (request.auth.uid == userId || isAdmin());
-      allow write: if request.auth != null && request.auth.uid == userId;
+
+      // PAID TIER INTEGRITY. Users own their profile, but must NOT be able to
+      // grant themselves a paid tier. Without these pins a client could write
+      // consumerTier:'pro' (or a subscriptionTier, or its own proGrant expiry)
+      // and take every paid feature for free, which makes the paywall
+      // decorative.
+      //
+      //   consumerTier*      — MOBILE APP entitlement; gates ads, unlimited
+      //                        swipes and Pro filters. Written ONLY by the
+      //                        revenueCatWebhook function (Admin SDK, which
+      //                        bypasses these rules) after Play confirms a
+      //                        purchase.
+      //   subscriptionTier   — B2B plan, owned by the Paystack webhook. It
+      //                        also unlocks the venue publish gate below, so
+      //                        an unpinned copy here is a way around it.
+      //   proGrant*          — the voucher-granted Pro window, written ONLY by
+      //                        the redeemVoucher function. A client that can
+      //                        set its own expiry grants itself endless Pro.
+      allow write: if request.auth != null && request.auth.uid == userId
+        && tierUnchanged('consumerTier')
+        && tierUnchanged('consumerTierUpdatedAt')
+        && tierUnchanged('consumerTierSource')
+        && tierUnchanged('subscriptionTier')
+        && tierUnchanged('proGrantExpiresAt')
+        && tierUnchanged('proGrantCode');
 
       // --- MOBILE APP: SWIPE HISTORY SUBCOLLECTION ---
       // Subcollection rules do NOT inherit from the parent match, so this is
@@ -185,6 +222,30 @@ service cloud.firestore {
         (exists(/databases/$(database)/documents/squads/$(itineraryId)) &&
          request.auth.uid in get(/databases/$(database)/documents/squads/$(itineraryId)).data.members)
       );
+    }
+
+    // =========================================================
+    // VOUCHERS — time-boxed Pro giveaway codes
+    // =========================================================
+    // Consumers get NO access at all, not even read: if the mobile app could
+    // read voucherCodes any user could dump the collection and redeem every
+    // code in it, and voucherRedemptions would let them enumerate who redeemed
+    // what. Redemption happens entirely inside the redeemVoucher callable,
+    // which uses the Admin SDK and bypasses these rules.
+    //
+    // The one exception is the allowlisted admin account, which generates and
+    // retires codes from the Admin Console → Vouchers tab client-side (same
+    // pattern as the console's other live listeners). Redemptions stay
+    // read-only even for the admin — redemptionCount is a ledger the callable
+    // increments inside its transaction, and a hand-edit would hand out extra
+    // uses of a spent code.
+    match /voucherCodes/{code} {
+      allow read, write: if isAdmin();
+    }
+
+    match /voucherRedemptions/{redemptionId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // =========================================================
