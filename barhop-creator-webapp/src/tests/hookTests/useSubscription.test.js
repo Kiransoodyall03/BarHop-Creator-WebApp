@@ -11,6 +11,7 @@ const PRO_FLAGS = [
   'customBorders',
   'videoUploads',
   'vipReservations',
+  'offers',
   'whatsappAutomation',
 ];
 const ENTERPRISE_FLAGS = ['staffPayouts', 'advancedAnalytics', 'posSync'];

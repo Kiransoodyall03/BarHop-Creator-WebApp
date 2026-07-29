@@ -7,9 +7,10 @@ import {
   XCircleIcon,
   FireIcon,
 } from '@heroicons/react/24/outline';
+import { Timestamp } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
-import { getVenuesByOwner } from '../firebase/venueService';
+import { getVenuesByOwner, updateVenue } from '../firebase/venueService';
 import {
   getVenueAnalytics,
   aggregateAnalyticsSummary,
@@ -171,6 +172,10 @@ const buildChecklist = (venue) => {
       label: 'Socials linked',
       done: Boolean(socials.instagram || socials.facebook || socials.tiktok),
     },
+    {
+      label: 'Offer added',
+      done: (venue.offers || []).length > 0,
+    },
     { label: 'Venue video added', done: Boolean(venue.video) },
   ];
 };
@@ -218,6 +223,112 @@ const CardChecklist = ({ venue }) => {
           Finish your card
         </Link>
       )}
+    </div>
+  );
+};
+
+// How long a busyness reading stays meaningful. The consumer app applies the
+// same window when deciding whether to show the Vibe Check at all — a stale
+// "lively" on a venue that closed two nights ago is worse than showing
+// nothing, so both sides expire it rather than trusting the last write.
+const BUSYNESS_TTL_MS = 4 * 60 * 60 * 1000;
+
+const BUSYNESS_LEVELS = [
+  { value: 'quiet', label: 'Quiet' },
+  { value: 'lively', label: 'Lively' },
+  { value: 'at-capacity', label: 'At Capacity' },
+];
+
+const relativeTime = (date, now) => {
+  const mins = Math.round((now - date.getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  return `${Math.floor(mins / 60)}h ${mins % 60}m ago`;
+};
+
+// Tonight's crowd level, not a card property — hence a dashboard control
+// rather than a wizard field. Pro subscribers see it in the app as "Vibe
+// Check"; everyone else sees nothing either way.
+const VibeCheck = ({ venue, onSaved }) => {
+  const { showError } = useError();
+  const [saving, setSaving] = useState(null);
+  // Held in state and ticked, rather than read during render: the reading has
+  // to expire on its own after 4h, and an owner leaves this dashboard open all
+  // night. A render-time Date.now() would also be an impure read that only
+  // re-evaluates when something unrelated happens to re-render.
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const updatedAt = venue.busynessUpdatedAt?.toDate
+    ? venue.busynessUpdatedAt.toDate()
+    : venue.busynessUpdatedAt
+      ? new Date(venue.busynessUpdatedAt)
+      : null;
+  const isStale = !updatedAt || now - updatedAt.getTime() > BUSYNESS_TTL_MS;
+  const current = isStale ? '' : venue.currentBusyness || '';
+
+  const set = async (value) => {
+    setSaving(value || 'clear');
+    try {
+      await updateVenue(venue.id, {
+        currentBusyness: value,
+        busynessUpdatedAt: Timestamp.now(),
+      });
+      await onSaved();
+    } catch (error) {
+      showError('Could not update your vibe check.');
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  return (
+    <div className={PANEL} data-testid="vibe-check">
+      <PanelTitle
+        title="Vibe Check"
+        subtitle="Tell tonight's swipers how busy you are. Expires after 4 hours."
+      />
+      <div className="mt-5 flex flex-wrap gap-2">
+        {BUSYNESS_LEVELS.map((level) => (
+          <button
+            key={level.value}
+            type="button"
+            disabled={Boolean(saving)}
+            aria-pressed={current === level.value}
+            data-testid={`vibe-${level.value}`}
+            onClick={() => set(level.value)}
+            className={`rounded-full border px-4 py-2 font-mono text-sm transition disabled:opacity-50 ${
+              current === level.value
+                ? 'border-transparent bg-brand-warm font-bold text-white'
+                : 'border-white/20 bg-white/[0.06] text-white/70 hover:border-white/45 hover:text-white'
+            }`}
+          >
+            {level.label}
+          </button>
+        ))}
+        {current && (
+          <button
+            type="button"
+            disabled={Boolean(saving)}
+            data-testid="vibe-clear"
+            onClick={() => set('')}
+            className="rounded-full px-4 py-2 font-mono text-sm text-white/50 transition hover:text-white disabled:opacity-50"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <p className="mt-4 font-mono text-xs text-white/50" data-testid="vibe-status">
+        {!updatedAt
+          ? 'Not set tonight.'
+          : isStale
+            ? `Expired — last set ${relativeTime(updatedAt, now)}.`
+            : `Set ${relativeTime(updatedAt, now)}.`}
+      </p>
     </div>
   );
 };
@@ -315,7 +426,15 @@ function Dashboard() {
   // Safe calculations to prevent dividing by zero
   const impressions = summary.impressions || 1;
   const likeRate = ((summary.swipedRight / impressions) * 100).toFixed(1);
-  const matchRate = ((summary.matchRate / impressions) * 100).toFixed(1);
+  // Denominated on right swipes, not impressions: a group match can only
+  // follow a right swipe, so left swipes would only dilute it. Deliberately
+  // NOT labelled a conversion rate — swipedRight pools solo and squad swipes
+  // in one counter, so a venue with heavy solo traffic reads low through no
+  // fault of its own.
+  const matchRate = (
+    (summary.groupMatches / (summary.swipedRight || 1)) *
+    100
+  ).toFixed(1);
 
   const weeklyData = analyticsLogs.slice(-7);
   const maxSwipes = Math.max(
@@ -386,13 +505,15 @@ function Dashboard() {
         />
         <MetricCard
           title="Group Matches"
-          value={summary.matchRate.toLocaleString()}
-          trend={`${summary.impressions > 0 ? matchRate : 0}% of total views`}
+          value={summary.groupMatches.toLocaleString()}
+          trend={`${summary.swipedRight > 0 ? matchRate : 0}% of right swipes`}
           positive={true}
         />
       </div>
 
       <SegmentedRule variant="warm" />
+
+      <VibeCheck venue={activeVenue} onSaved={fetchDashboardData} />
 
       {/* Analytics panels */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.6fr_1fr_1fr]">

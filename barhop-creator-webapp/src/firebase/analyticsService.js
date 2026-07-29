@@ -48,7 +48,7 @@ export function aggregateAnalyticsSummary(logs) {
     swipedRight: 0,
     swipedLeft: 0,
     clickThroughs: 0,
-    matchRate: 0, // Group Matches
+    groupMatches: 0,
   };
 
   logs.forEach((log) => {
@@ -57,7 +57,10 @@ export function aggregateAnalyticsSummary(logs) {
     summary.swipedRight += log.swipedRight || 0;
     summary.swipedLeft += log.swipedLeft || 0;
     summary.clickThroughs += log.clickThroughs || 0;
-    summary.matchRate += log.matchRate || 0;
+    // `matchRate` is the field's old name, from when this counter had no
+    // writer at all. Tolerated so any hand-seeded doc still reads, but the
+    // onSquadMatch trigger only ever writes `groupMatches`.
+    summary.groupMatches += log.groupMatches ?? log.matchRate ?? 0;
   });
 
   return summary;

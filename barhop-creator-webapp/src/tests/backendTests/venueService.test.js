@@ -48,6 +48,55 @@ describe('venueService B2B Operations', () => {
       expect(passedData.subscriptionTier).toBe('trial'); // Enforcing B2B default
       expect(passedData.published).toBe(false);
     });
+
+    // This payload is an explicit allowlist, not a spread — anything the
+    // consumer app reads has to be named in it or it is silently dropped at
+    // creation and never reaches Firestore.
+    it('persists the consumer-app discovery fields', async () => {
+      await createVenue(
+        {
+          name: 'Test Club',
+          latitude: -26.1076,
+          longitude: 28.0567,
+          dressCode: 'smart-casual',
+          coverCharge: 100,
+          musicGenres: ['amapiano', 'house'],
+          dietaryOptions: ['halal'],
+          offers: [{ id: 'o1', title: '2-for-1', active: true }],
+        },
+        'user123'
+      );
+
+      const passedData = setDoc.mock.calls[0][1];
+      expect(passedData.latitude).toBe(-26.1076);
+      expect(passedData.longitude).toBe(28.0567);
+      expect(passedData.dressCode).toBe('smart-casual');
+      expect(passedData.coverCharge).toBe(100);
+      expect(passedData.musicGenres).toEqual(['amapiano', 'house']);
+      expect(passedData.dietaryOptions).toEqual(['halal']);
+      expect(passedData.offers).toHaveLength(1);
+    });
+
+    // The app's coordinate resolver and cover filter both test
+    // `typeof === 'number'`, so a null would read as absent anyway — but it
+    // would also look like real data to anything inspecting the document.
+    it('omits coordinates and cover charge rather than writing null', async () => {
+      await createVenue({ name: 'Test Club' }, 'user123');
+
+      const passedData = setDoc.mock.calls[0][1];
+      expect(passedData).not.toHaveProperty('latitude');
+      expect(passedData).not.toHaveProperty('longitude');
+      expect(passedData).not.toHaveProperty('coverCharge');
+      // …but the list fields still get their empty defaults.
+      expect(passedData.musicGenres).toEqual([]);
+      expect(passedData.offers).toEqual([]);
+    });
+
+    it('keeps a zero cover charge, which means free entry', async () => {
+      await createVenue({ name: 'Test Club', coverCharge: 0 }, 'user123');
+
+      expect(setDoc.mock.calls[0][1].coverCharge).toBe(0);
+    });
   });
 
   describe('getVenuesByOwner', () => {

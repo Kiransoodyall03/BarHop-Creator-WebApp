@@ -32,13 +32,21 @@ exports.refreshDistrictVenues =
 // the other functions in the project:
 //   firebase deploy --only functions:redeemVoucher
 //   firebase deploy --only functions:revenueCatWebhook
-// ⚠️  revenueCatWebhook declares the REVENUECAT_WEBHOOK_SECRET secret, and
-// firebase-tools validates EVERY secret it discovers in this codebase before
-// ANY deploy — so while that secret is unset, even an unrelated scoped deploy
-// fails with "no value for the secret". Set it once and the block lifts:
-//   firebase functions:secrets:set REVENUECAT_WEBHOOK_SECRET
+// NOTE: firebase-tools validates EVERY secret it discovers in this codebase
+// before ANY deploy, so an UNSET secret here blocks even unrelated scoped
+// deploys with "no value for the secret". REVENUECAT_WEBHOOK_SECRET is set
+// (2026-07-29), so this is no longer blocking — but the same trap applies to
+// the next `defineSecret` added anywhere in this codebase. Set it before you
+// need to deploy anything else:
+//   firebase functions:secrets:set <NAME>
 exports.redeemVoucher = require("./redeemVoucher").redeemVoucher;
 exports.revenueCatWebhook = require("./revenueCatWebhook").revenueCatWebhook;
+
+// Firestore trigger on squads/{id} that records group matches onto the B2B
+// analytics logs. Server-side because N squad members each observe the same
+// match independently — see the header of onSquadMatch.js.
+//   firebase deploy --only functions:onSquadMatch
+exports.onSquadMatch = require("./onSquadMatch").onSquadMatch;
 
 // ==============================
 //  SHARED CONFIG

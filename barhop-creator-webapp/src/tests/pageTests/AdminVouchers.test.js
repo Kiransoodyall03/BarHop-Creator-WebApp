@@ -48,8 +48,6 @@ jest.mock('../../firebase/voucherService', () => ({
   generateCode: jest.fn(),
 }));
 
-const ts = (ms) => ({ toMillis: () => ms, toDate: () => new Date(ms) });
-
 const FRESH = {
   code: 'LAUNCHWEEK',
   months: 3,

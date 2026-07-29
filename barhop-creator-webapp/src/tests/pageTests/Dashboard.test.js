@@ -41,6 +41,8 @@ jest.mock('firebase/firestore', () => ({
   orderBy: jest.fn(),
   limit: jest.fn(),
   getDocs: jest.fn(),
+  // Written by the Vibe Check control alongside currentBusyness.
+  Timestamp: { now: jest.fn(() => ({ toDate: () => new Date() })) },
 }));
 // Mock the VenueCardPreview to avoid complex drag/drop DOM event issues in Jest
 jest.mock(
@@ -96,7 +98,7 @@ describe('Dashboard Component - B2B Marketing UI', () => {
         swipedRight: 100,
         swipedLeft: 50,
         clickThroughs: 20,
-        matchRate: 5,
+        groupMatches: 5,
         date: new Date(),
       },
     ];
@@ -104,13 +106,16 @@ describe('Dashboard Component - B2B Marketing UI', () => {
     getVenuesByOwner.mockResolvedValueOnce(mockVenues);
     getVenueAnalytics.mockResolvedValueOnce(mockLogs);
 
-    // Mock the summary aggregator that the Dashboard relies on
-    aggregateAnalyticsSummary.mockReturnValueOnce({
+    // Mock the summary aggregator that the Dashboard relies on. NOT
+    // `...Once`: the page holds interactive state (the Vibe Check ticks a
+    // clock), so it legitimately renders more than once and a single-shot
+    // mock would hand the second render an undefined summary.
+    aggregateAnalyticsSummary.mockReturnValue({
       impressions: 150,
       swipedRight: 100,
       swipedLeft: 50,
       clickThroughs: 20,
-      matchRate: 5,
+      groupMatches: 5,
     });
 
     renderWithRouter(<Dashboard />);

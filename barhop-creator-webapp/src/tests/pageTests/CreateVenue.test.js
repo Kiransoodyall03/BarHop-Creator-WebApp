@@ -4,7 +4,12 @@ import { BrowserRouter } from 'react-router-dom';
 import CreateVenue from '../../pages/CreateVenue';
 import { useAuth } from '../../context/AuthContext';
 import { useError } from '../../context/ErrorContext';
-import { createVenue, uploadVenueImages } from '../../firebase/venueService';
+import {
+  createVenue,
+  uploadVenueImages,
+  uploadVenueVideo,
+  updateVenue,
+} from '../../firebase/venueService';
 import { searchFoursquarePlaces } from '../../firebase/foursquareService';
 
 // --- Mocks ---
@@ -16,6 +21,10 @@ jest.mock('../../firebase/foursquareService');
 // 100% Manual Mock for React Router. useParams returns {} so the wizard
 // starts in create mode (no venue to load).
 const mockNavigate = jest.fn();
+// CreateVenue reads the active venue's tier for feature gating. Defaults to no
+// venue → trial → every Pro feature renders locked; individual tests reassign
+// this to exercise the unlocked path.
+let mockOutletContext = { activeVenue: null };
 jest.mock(
   'react-router-dom',
   () => ({
@@ -24,9 +33,7 @@ jest.mock(
     },
     useNavigate: () => mockNavigate,
     useParams: () => ({}),
-    // CreateVenue reads the active venue's tier for feature gating; no
-    // venue in these tests → premium styling renders locked.
-    useOutletContext: () => ({ activeVenue: null }),
+    useOutletContext: () => mockOutletContext,
     Link: function MockLink({ children, to }) {
       return <a href={to}>{children}</a>;
     },
@@ -79,9 +86,17 @@ describe('CreateVenue Component - B2B Wizard', () => {
       showSuccess: mockShowSuccess,
     });
     // Every advance past Step 1 requires a confirmed Foursquare place, so
-    // the search always returns one match to select.
+    // the search always returns one match to select. The proxy normalizes
+    // Foursquare's two geometry paths server-side, so a result always
+    // carries flat latitude/longitude when the place has them.
     searchFoursquarePlaces.mockResolvedValue([
-      { placeId: 'fsq-1', name: 'Test Club', address: '123 Main St' },
+      {
+        placeId: 'fsq-1',
+        name: 'Test Club',
+        address: '123 Main St',
+        latitude: -26.1076,
+        longitude: 28.0567,
+      },
     ]);
   });
 
@@ -219,6 +234,216 @@ describe('CreateVenue Component - B2B Wizard', () => {
       'Please upload at least one image.'
     );
     expect(createVenue).not.toHaveBeenCalled();
+  });
+
+  // Without these the consumer app falls back to a deterministic dummy pin
+  // ~3 km around the JHB CBD, and its distance filter then filters on that
+  // fiction — for exactly the venues whose owners pay.
+  it('persists the coordinates that came with the Foursquare match', async () => {
+    createVenue.mockResolvedValueOnce('new-venue-id');
+    uploadVenueImages.mockResolvedValueOnce(['https://img/1.jpg']);
+
+    renderComponent();
+
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText('Club'));
+    fireEvent.click(screen.getByText(/Next/i));
+    const file = new File(['x'], 'test.png', { type: 'image/png' });
+    fireEvent.change(document.getElementById('image-upload-0'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText(/Launch Venue/i));
+
+    await waitFor(() => {
+      expect(createVenue).toHaveBeenCalledWith(
+        expect.objectContaining({ latitude: -26.1076, longitude: 28.0567 }),
+        'user123'
+      );
+    });
+  });
+
+  it('omits coordinates when the match carries none', async () => {
+    searchFoursquarePlaces.mockResolvedValue([
+      { placeId: 'fsq-1', name: 'Test Club', address: '123 Main St' },
+    ]);
+    createVenue.mockResolvedValueOnce('new-venue-id');
+    uploadVenueImages.mockResolvedValueOnce(['https://img/1.jpg']);
+
+    renderComponent();
+
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText('Club'));
+    fireEvent.click(screen.getByText(/Next/i));
+    const file = new File(['x'], 'test.png', { type: 'image/png' });
+    fireEvent.change(document.getElementById('image-upload-0'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText(/Launch Venue/i));
+
+    await waitFor(() => expect(createVenue).toHaveBeenCalled());
+    const payload = createVenue.mock.calls[0][0];
+    expect(payload).not.toHaveProperty('latitude');
+    expect(payload).not.toHaveProperty('longitude');
+  });
+
+  it('offers the four newly reconciled categories', async () => {
+    renderComponent();
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+
+    // These four exist in the consumer app's vocabulary but had no way to be
+    // set here, so selecting them in the app excluded every owner venue.
+    expect(screen.getByTestId('category-pub')).toBeInTheDocument();
+    expect(screen.getByTestId('category-cocktail-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('category-wine-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('category-live-music')).toBeInTheDocument();
+  });
+
+  it('captures the discovery filter fields on step 4', async () => {
+    createVenue.mockResolvedValueOnce('new-venue-id');
+    uploadVenueImages.mockResolvedValueOnce(['https://img/1.jpg']);
+
+    renderComponent();
+
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText('Club'));
+    fireEvent.click(screen.getByText(/Next/i));
+    const file = new File(['x'], 'test.png', { type: 'image/png' });
+    fireEvent.change(document.getElementById('image-upload-0'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+
+    fireEvent.change(screen.getByTestId('venue-dress-code'), {
+      target: { value: 'smart-casual' },
+    });
+    fireEvent.change(screen.getByTestId('venue-cover-charge'), {
+      target: { value: '0' },
+    });
+    fireEvent.click(screen.getByTestId('genre-amapiano'));
+    fireEvent.click(screen.getByTestId('dietary-halal'));
+
+    fireEvent.click(screen.getByText(/Launch Venue/i));
+
+    await waitFor(() => {
+      expect(createVenue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dressCode: 'smart-casual',
+          // 0 must survive as a number — it means free entry, not "unset".
+          coverCharge: 0,
+          musicGenres: ['amapiano'],
+          dietaryOptions: ['halal'],
+        }),
+        'user123'
+      );
+    });
+  });
+
+  // activeVenue is null in these tests → trial tier → Pro features locked.
+  it('locks the offers editor below Pro', async () => {
+    renderComponent();
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText('Club'));
+    fireEvent.click(screen.getByText(/Next/i));
+    const file = new File(['x'], 'test.png', { type: 'image/png' });
+    fireEvent.change(document.getElementById('image-upload-0'), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+
+    // Step 4 now carries two compact locks — offers and premium styling — so
+    // identify this one by its own upsell line.
+    expect(screen.getByText(/Unlock Venue Offers/)).toBeInTheDocument();
+
+    // The compact lock leaves the editor visible but swallows clicks, so an
+    // added offer must never reach form state.
+    fireEvent.change(screen.getByTestId('offer-title-input'), {
+      target: { value: 'Free shots' },
+    });
+    fireEvent.click(screen.getByTestId('offer-add'));
+    expect(screen.queryByTestId('offers-list')).not.toBeInTheDocument();
+  });
+
+  // The Pro plan sells "Premium Venue Card (7s Video)", so the uploader is
+  // gated to match rather than left open.
+  it('locks the video uploader below Pro', async () => {
+    renderComponent();
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText('Club'));
+    fireEvent.click(screen.getByText(/Next/i));
+
+    expect(screen.getByText(/Unlock Venue Video/)).toBeInTheDocument();
+
+    // The compact lock swallows clicks, so a picked clip never reaches state.
+    const clip = new File(['v'], 'clip.mp4', { type: 'video/mp4' });
+    fireEvent.change(screen.getByTestId('venue-video-input'), {
+      target: { files: [clip] },
+    });
+    expect(screen.queryByTestId('venue-video-preview')).not.toBeInTheDocument();
+  });
+
+  it('uploads a picked clip and stores its url on the venue', async () => {
+    // Pro venue in the outlet context unlocks the uploader.
+    mockOutletContext = { activeVenue: { subscriptionTier: 'pro' } };
+    createVenue.mockResolvedValueOnce('new-venue-id');
+    uploadVenueImages.mockResolvedValueOnce(['https://img/1.jpg']);
+    uploadVenueVideo.mockResolvedValueOnce('https://cdn/clip.mp4');
+
+    renderComponent();
+
+    await confirmFoursquarePlace();
+    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
+      target: { value: '555-0000' },
+    });
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText('Club'));
+    fireEvent.click(screen.getByText(/Next/i));
+
+    const img = new File(['i'], 'a.png', { type: 'image/png' });
+    fireEvent.change(document.getElementById('image-upload-0'), {
+      target: { files: [img] },
+    });
+    const clip = new File(['v'], 'clip.mp4', { type: 'video/mp4' });
+    fireEvent.change(screen.getByTestId('venue-video-input'), {
+      target: { files: [clip] },
+    });
+    expect(screen.getByTestId('venue-video-preview')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText(/Launch Venue/i));
+
+    await waitFor(() => expect(uploadVenueVideo).toHaveBeenCalled());
+    expect(updateVenue).toHaveBeenCalledWith(
+      'new-venue-id',
+      expect.objectContaining({ video: 'https://cdn/clip.mp4' })
+    );
+
+    mockOutletContext = { activeVenue: null };
   });
 
   it('successfully creates a venue and navigates to dashboard', async () => {

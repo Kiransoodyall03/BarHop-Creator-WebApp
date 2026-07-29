@@ -41,6 +41,26 @@ export async function uploadVenueImages(files, venueId) {
   return Promise.all(uploadPromises);
 }
 
+// The consumer card plays a short looping clip behind the venue name — the
+// "Premium Venue Card (7s Video)" the Pro plan sells. Cloudinary needs the
+// video endpoint, not the image one: posting a video to /image/upload is
+// rejected outright rather than transcoded.
+export async function uploadVenueVideo(file, venueId) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('upload_preset', CLOUDINARY_CONFIG.uploadPreset);
+  formData.append('folder', `venues/${venueId}/video`);
+
+  const response = await fetch(
+    `https://api.cloudinary.com/v1_1/${CLOUDINARY_CONFIG.cloudName}/video/upload`,
+    { method: 'POST', body: formData }
+  );
+
+  if (!response.ok) throw new Error('Failed to upload video to Cloudinary');
+  const data = await response.json();
+  return data.secure_url;
+}
+
 // ==============================
 //  VENUE CORE OPERATIONS
 // ==============================
@@ -71,12 +91,32 @@ export async function createVenue(venueData, ownerId) {
           : [],
     description: venueData.description,
     images: venueData.images || [],
+    // Pro-tier looping clip on the consumer card; null until one is uploaded.
+    video: venueData.video || null,
     hours: venueData.hours || {},
     socialLinks: venueData.socialLinks || {
       instagram: '',
       facebook: '',
       tiktok: '',
     },
+    // --- Consumer-app discovery fields ---
+    // This object is an explicit allowlist, NOT a spread of venueData, so any
+    // field the consumer app reads has to be named here or it is silently
+    // dropped at creation and only ever appears via a later updateVenue().
+    dressCode: venueData.dressCode || '',
+    musicGenres: venueData.musicGenres || [],
+    dietaryOptions: venueData.dietaryOptions || [],
+    offers: venueData.offers || [],
+    // Coordinates and coverCharge are OMITTED rather than defaulted when
+    // unknown: the app tests `typeof === 'number'` on all three, and 0 is a
+    // meaningful coverCharge (free entry) that must not be faked.
+    ...(typeof venueData.latitude === 'number' &&
+    typeof venueData.longitude === 'number'
+      ? { latitude: venueData.latitude, longitude: venueData.longitude }
+      : {}),
+    ...(typeof venueData.coverCharge === 'number'
+      ? { coverCharge: venueData.coverCharge }
+      : {}),
     subscriptionTier: 'trial', // Default B2B SaaS tier
     cardBorderStyle: venueData.cardBorderStyle || 'default',
     published: false,

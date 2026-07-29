@@ -11,10 +11,11 @@
 // This file is the CURRENT LIVE ruleset (pulled from the console) plus the
 // DISTRICTS, users tier-pin and VOUCHERS sections; keep it the complete set
 // before every `firebase deploy --only firestore:rules`, or whatever it omits
-// is dropped project-wide. NOTE: the mobile repo's firestore.rules.example
-// carries newer squad tier caps (pro ≤ 7 / elite uncapped) that are NOT yet
-// live and are deliberately NOT included here — deploying them is a separate
-// decision.
+// is dropped project-wide. NOTE: squad tier caps ARE now enforced here, but
+// NOT the way the mobile repo's firestore.rules.example proposes — that keys
+// the cap on the squad document's own `tier` field, which the client writes.
+// This file derives it from the host's pinned consumerTier instead; see
+// squadMemberCap() below.
 // ─────────────────────────────────────────────────────────────────────────────
 
 rules_version = '2';
@@ -55,6 +56,18 @@ service cloud.firestore {
     function tierUnchanged(field) {
       return request.resource.data.get(field, null) ==
              (resource == null ? null : resource.data.get(field, null));
+    }
+
+    // Maximum squad size for a host, from their SERVER-PINNED consumerTier.
+    // Mirrors the caps the consumer app enforces client-side.
+    //
+    // Anything unrecognised falls back to the free cap — fail closed. ADD NEW
+    // CONSUMER TIERS HERE WHEN THEY SHIP, or their subscribers get capped at 3.
+    // ('elite' is deliberately absent: nothing can currently write it, and it
+    // is being removed from the consumer app rather than specced.)
+    function squadMemberCap(hostId) {
+      return get(/databases/$(database)/documents/users/$(hostId))
+        .data.get('consumerTier', 'free') == 'pro' ? 7 : 3;
     }
 
     // =========================================================
@@ -158,34 +171,51 @@ service cloud.firestore {
         allow read, write: if request.auth != null && isVenueOwner(venueId);
       }
 
-      // --- ANALYTICS SUBCOLLECTION (daily swipe logs) ---
+      // --- ANALYTICS SUBCOLLECTION (daily interaction logs) ---
       match /analytics/{analyticsId} {
-        // Owner (B2B dashboard): full access — reads every field, writes
-        // matchRate / clickThroughs / etc.
+        // Owner (B2B dashboard): full access — reads every field, writes any
+        // server/owner-derived aggregate.
         allow read, write: if request.auth != null && isVenueOwner(venueId);
 
-        // MOBILE APP: a signed-in consumer may record a swipe by CREATING
-        // today's counter doc — only the three counter fields, exactly one
-        // swipe's worth (swipedRight + swipedLeft == 1).
+        // MOBILE APP: a signed-in consumer may record ONE interaction by
+        // CREATING today's counter doc. Exactly one counter across the whole
+        // set may be 1; everything else must be 0 or absent.
+        //
+        // Adding a name to this list makes it writable by ANY signed-in user.
+        // Keep it to counters the dashboard treats as directional signal,
+        // never as authoritative revenue or billing data.
+        //
+        // groupMatches is deliberately ABSENT. A squad match is one event but
+        // N devices observe it — every member derives it independently from
+        // the shared squad doc, so N members would each pass this rule and
+        // inflate the count 3-7x. It is written server-side instead, by the
+        // onSquadMatch trigger (Admin SDK, bypasses these rules), which fires
+        // once per squad per venue off the squad document's own transition.
         allow create: if request.auth != null
-          && request.resource.data.keys().hasOnly(['date', 'swipedRight', 'swipedLeft'])
+          && request.resource.data.keys().hasOnly(['date', 'swipedRight', 'swipedLeft', 'clickThroughs'])
           && request.resource.data.date is timestamp
           && request.resource.data.get('swipedRight', 0) is int
           && request.resource.data.get('swipedLeft', 0) is int
+          && request.resource.data.get('clickThroughs', 0) is int
           && request.resource.data.get('swipedRight', 0) >= 0
           && request.resource.data.get('swipedLeft', 0) >= 0
+          && request.resource.data.get('clickThroughs', 0) >= 0
           && request.resource.data.get('swipedRight', 0)
-             + request.resource.data.get('swipedLeft', 0) == 1;
+             + request.resource.data.get('swipedLeft', 0)
+             + request.resource.data.get('clickThroughs', 0) == 1;
 
-        // …or bumping the counters on an existing doc, one swipe at a time,
-        //    without touching any owner-written fields and never decreasing.
+        // …or bumping the counters on an existing doc, one interaction at a
+        //    time, without touching any owner-written field and never
+        //    decreasing.
         allow update: if request.auth != null
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['date', 'swipedRight', 'swipedLeft'])
+               .hasOnly(['date', 'swipedRight', 'swipedLeft', 'clickThroughs'])
           && request.resource.data.get('swipedRight', 0) >= resource.data.get('swipedRight', 0)
           && request.resource.data.get('swipedLeft', 0) >= resource.data.get('swipedLeft', 0)
+          && request.resource.data.get('clickThroughs', 0) >= resource.data.get('clickThroughs', 0)
           && (request.resource.data.get('swipedRight', 0) - resource.data.get('swipedRight', 0))
-             + (request.resource.data.get('swipedLeft', 0) - resource.data.get('swipedLeft', 0)) == 1;
+             + (request.resource.data.get('swipedLeft', 0) - resource.data.get('swipedLeft', 0))
+             + (request.resource.data.get('clickThroughs', 0) - resource.data.get('clickThroughs', 0)) == 1;
       }
     }
 
@@ -200,13 +230,30 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create: if request.auth != null
         && request.resource.data.hostId == request.auth.uid;
-      // Server-side free-tier member cap: a squad whose tier is 'free' (or
-      // unset) can never grow past 3 members, even if a client bypasses the
-      // app's checks. Paid-tier squads are uncapped here.
+
+      // Server-side member cap, keyed on the HOST'S PINNED TIER.
+      //
+      // The squad document carries its own `tier` field, but the client writes
+      // it at creation — so a cap keyed on that is self-declared, and a
+      // modified client bypasses it by simply claiming 'pro'. This reads
+      // users/{hostId}.consumerTier instead, which only the RevenueCat webhook
+      // can write (tierUnchanged() above), and is therefore the one copy of
+      // the tier a client cannot forge.
+      //
+      // Ordered so the free cap is checked FIRST: rules short-circuit `||`, so
+      // the extra document read only happens for a squad actually trying to
+      // exceed 3 members. Ordinary squads — and every right-swipe write, which
+      // is the hot path — never pay for it.
+      //
+      // hostId is pinned on update because the cap is derived from it; without
+      // this, a client could point the squad at any Pro user's uid and inherit
+      // their cap.
       allow update: if request.auth != null
+        && request.resource.data.hostId == resource.data.hostId
         && (
-          request.resource.data.get('tier', 'free') != 'free'
-          || request.resource.data.members.size() <= 3
+          request.resource.data.members.size() <= 3
+          || request.resource.data.members.size()
+             <= squadMemberCap(resource.data.hostId)
         );
       // no delete — squads end via isActive: false
     }

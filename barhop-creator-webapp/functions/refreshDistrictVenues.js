@@ -245,18 +245,62 @@ function toStubVenue(place) {
     return null;
   }
 
+  // COMPLIANCE: X18 places never enter the shared deck. An owner reaches the
+  // deck only by claiming a venue in the Creator webapp, which puts the FPB
+  // distributor-licence terms in front of them (Settings → Legal & Compliance);
+  // an auto-created stub bypasses that entirely. Distinct from the taxonomy
+  // question below — this is a licensing gate, not a vocabulary gap.
+  if (isAdultVenue(place.categories)) return null;
+
   const categories = normalizeCategories(place.categories);
 
+  // `category`/`categories` are OMITTED, never defaulted, when nothing maps.
+  // A `category: "bar"` fallback used to hide here, and it silently mislabelled
+  // every unmapped nightlife place — comedy clubs, casinos, hookah bars — as a
+  // bar, so all of them matched the `bar` chip. It also made normalizeCategories'
+  // documented contract unreachable: returning [] is supposed to leave a venue
+  // untagged so the app's lenient filter path keeps it, but the app unions the
+  // singular `category` into its tag list, so a defaulted value meant no stub
+  // was ever untagged. Omitting the keys is what actually delivers that path.
   return {
     placeId,
     name: place.name ?? "Unnamed venue",
     address: place.location?.formatted_address ??
       place.location?.address ?? "",
-    category: categories[0] ?? "bar",
-    categories: categories.length ? categories : undefined,
+    ...(categories.length ?
+      {category: categories[0], categories} :
+      {}),
     latitude,
     longitude,
   };
+}
+
+// Foursquare labels that mean "adult entertainment". Matched as substrings
+// against the raw taxonomy, before normalizeCategories drops anything it can't
+// map — the point is to recognise these places, not to categorise them.
+const ADULT_CATEGORY_MARKERS = [
+  "adult",
+  "strip club",
+  "stripclub",
+  "gentlemen's club",
+  "gentlemens club",
+  "sex shop",
+  "brothel",
+];
+
+/**
+ * True when a Foursquare place is adult entertainment and must be kept out of
+ * the shared district cache.
+ *
+ * @param {Array<Object>} rawCategories Foursquare place.categories.
+ * @return {boolean} True when any label matches an adult marker.
+ */
+function isAdultVenue(rawCategories) {
+  return (rawCategories ?? []).some((entry) => {
+    const name = entry?.name?.trim().toLowerCase();
+    if (!name) return false;
+    return ADULT_CATEGORY_MARKERS.some((marker) => name.includes(marker));
+  });
 }
 
 // Foursquare's taxonomy → the app's VENUE_CATEGORIES vocabulary. Load-bearing
@@ -267,7 +311,10 @@ const CATEGORY_ALIASES = {
   "bar": "bar",
   "beer bar": "bar",
   "beer garden": "bar",
-  "sports bar": "bar",
+  // Its own category, not a generic bar. ALIASES_BY_SPECIFICITY sorts
+  // longest-first, so this beats the "bar" substring rather than being
+  // swallowed by it.
+  "sports bar": "sports bar",
   "dive bar": "bar",
   "hotel bar": "bar",
   "karaoke bar": "bar",
@@ -291,6 +338,11 @@ const CATEGORY_ALIASES = {
   "jazz club": "live music",
   "rock club": "live music",
   "live music venue": "live music",
+  // `restaurant` is in BOTH vocabularies but had no alias at all, so no stub
+  // could ever carry it — selecting the restaurant chip excluded every
+  // auto-created venue.
+  "restaurant": "restaurant",
+  "gastro restaurant": "restaurant",
 };
 
 // Longest alias first: plain "bar" is a substring of "cocktail bar", so naive

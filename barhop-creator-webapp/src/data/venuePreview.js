@@ -31,5 +31,35 @@ export function toPreviewData(venue) {
     },
     hours: venue.hours || null,
     cardBorderStyle: venue.cardBorderStyle,
+    // Card-visible discovery fields. `offers` is filtered to what a guest
+    // would actually see right now — the consumer app applies the same
+    // active/expiry test client-side, so previewing the raw list would show
+    // the owner promos their customers can't see.
+    offers: activeOffers(venue.offers),
+    dressCode: venue.dressCode || '',
+    coverCharge:
+      typeof venue.coverCharge === 'number' ? venue.coverCharge : null,
   };
+}
+
+// Mirrors the consumer app's offer filter: live, in-window, and scheduled for
+// today. daysOfWeek uses 0=Sun…6=Sat, matching JS getDay().
+function activeOffers(offers) {
+  if (!Array.isArray(offers)) return [];
+  const now = new Date();
+  const today = now.getDay();
+
+  return offers.filter((offer) => {
+    if (!offer || offer.active === false) return false;
+    if (offer.validUntil) {
+      const until = offer.validUntil.toDate
+        ? offer.validUntil.toDate()
+        : new Date(offer.validUntil);
+      if (!Number.isNaN(until.getTime()) && until < now) return false;
+    }
+    if (Array.isArray(offer.daysOfWeek) && offer.daysOfWeek.length > 0) {
+      return offer.daysOfWeek.includes(today);
+    }
+    return true;
+  });
 }

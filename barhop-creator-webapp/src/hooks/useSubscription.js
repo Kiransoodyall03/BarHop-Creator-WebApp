@@ -33,6 +33,10 @@ export const FEATURE_MIN_TIER = {
   customBorders: 'pro',
   videoUploads: 'pro',
   vipReservations: 'pro',
+  // Time-boxed promos rendered on the consumer swipe card. Pro because it is
+  // the most concrete thing a venue can offer a guest mid-swipe, which makes
+  // it the clearest Starter→Pro lever.
+  offers: 'pro',
   whatsappAutomation: 'pro',
   staffPayouts: 'enterprise',
   advancedAnalytics: 'enterprise',
