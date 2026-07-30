@@ -4,42 +4,52 @@
 //
 // Scheduled once per curated district per day; the result is fanned out through
 // Firestore so every consumer-app user in a district reads ONE shared document
-// instead of calling Foursquare themselves. Cost scales with DISTRICT COUNT,
-// never user count — 11 districts × 30 days ≈ 330 calls/month regardless of
-// whether 10 or 100 000 people swipe.
+// instead of calling Foursquare themselves. Spend scales with DISTRICT COUNT,
+// never user count — 11 districts × 30 days ≈ 330 calls/month whether 10 or
+// 100 000 people swipe. That property is the whole point of the cache, and it
+// is what keeps this inside a 500-call free tier at all.
 //
 // Deploy SCOPED — both this repo and the consumer-app repo deploy functions to
 // the same Firebase project, and an unscoped `--only functions` DELETES every
 // function this repo doesn't locally define:
 //     firebase deploy --only functions:refreshDistrictVenues
 //
-// ── Pricing, corrected 2026-07-29 ───────────────────────────────────────────
+// ── Pricing (confirmed by the account owner, 2026-07-29) ────────────────────
 //
-// This header previously claimed "the first 500 Pro calls are free" and that
-// requesting photos costs ~$560/month. Both were wrong, and wrongly discouraged
-// the photo change:
+//   Free tier:  500 Pro calls / month. NOT 10 000 — a passing edit claimed that
+//               and it was wrong; the original 500 was right.
+//   Credits:    $10 per 10 000 credits. Premium has no free allowance and is
+//               billed from credits.
 //
-//   * Pro's free tier is 10 000 calls/month, not 500. At ~330 we use ~3%.
-//   * ~$560/month is the cost of a SEPARATE Place Photos call PER VENUE. That
-//     is the thing to never do. Requesting photos INLINE via `fields` on the
-//     district search keeps it at one call per district per day and only
-//     changes the RATE:
+// ⚠️  THE FREE TIER IS THE BINDING CONSTRAINT, not the money. 11 districts × 30
+// days = ~330 calls/month, which is ~66% of the 500 free Pro calls before a
+// single owner venue lookup (searchFoursquarePlaces, also Pro) is counted. So:
 //
-//         Before (Pro, default fields)   330 calls   10 000 free      $0
-//         After  (Premium, +photos)      330 calls   $18.75 CPM      ≈$6.19
+//   * ~16 districts is the ceiling on the free tier (16 × 30 = 480).
+//   * Beyond that, cost is trivial — at $10/10 000 credits the whole refresh is
+//     cents per month — but it stops being free, which is a decision to take
+//     deliberately rather than discover on a bill.
+//   * The admin console's usage tile tracks Pro-billed calls against the 500
+//     and shows Premium separately, because they draw on different pools.
 //
-// So this function now runs at Premium rate DELIBERATELY, for one photo per
-// stub. Still never add a per-venue photo call, and never request other premium
-// fields (tips/hours/rating) — the rate is already paid, but each extra field
-// is more payload on every card in the deck.
+// Requesting `photos` inline via `fields` makes each call PREMIUM. Note what
+// this does and does not change: it stays ONE call per district per day, so the
+// call COUNT is unchanged — only the rate and the pool it bills from. What you
+// must never do is a SEPARATE Place Photos call per venue: that is ~330 × 50
+// venues of calls instead of 330, and it is the approach behind the scary
+// "~$560/month" figure this header used to quote.
 //
-// ⚠️  Premium has NO free allowance, so it requires purchased credits. As of
-// 2026-07-29 this org has none, and a `fields` list containing `photos` comes
-// back 429 "no API credits remaining". searchDistrict therefore falls back to a
-// Pro call without photos rather than failing — the deck keeps working and
-// cards show their 🍸 placeholder. Add credits at
-// foursquare.com/developers/orgs and photos start appearing on the next run
-// with no code change or redeploy.
+// Also never request other premium fields (tips/hours/rating). The rate is the
+// same once photos are in, but each extra field is more payload on every card.
+//
+// ⚠️  As of 2026-07-29 this org has NO credits, so a `fields` list containing
+// `photos` comes back 429 "no API credits remaining". searchDistrict falls back
+// to a Pro call without photos rather than failing — the deck keeps working and
+// cards show their 🍸 placeholder. Buy credits at
+// foursquare.com/developers/orgs and photos start appearing on the next run,
+// with no code change and no redeploy. One caveat when you do: the refresh
+// then bills Premium from credits and STOPS consuming the 500 free Pro calls,
+// which actually frees that allowance up for owner lookups.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -191,7 +201,9 @@ async function runDistrictRefresh(db, apiKey) {
   });
 
   let succeeded = 0;
-  let callsMade = 0;
+  let billedCalls = 0;
+  let premiumCalls = 0;
+  let refusedCalls = 0;
   let photoCount = 0;
   let venueCount = 0;
   // Once ONE district proves the account has no Premium credits, stop asking
@@ -204,7 +216,9 @@ async function runDistrictRefresh(db, apiKey) {
   for (const district of batch) {
     try {
       const result = await searchDistrict(district, apiKey, photosAvailable);
-      callsMade += result.calls;
+      billedCalls += result.billed;
+      refusedCalls += result.refused;
+      if (result.photosIncluded) premiumCalls += result.billed;
       if (!result.photosIncluded) photosAvailable = false;
 
       // Drop stubs for venues an owner has already published (their card
@@ -250,13 +264,12 @@ async function runDistrictRefresh(db, apiKey) {
   }
 
   // Record this run's Foursquare spend so the admin console can track it.
-  // Counts REQUESTS MADE, not districts — the one district that discovers a
-  // Premium refusal makes two. That makes this a conservative upper bound: a
-  // 429 is almost certainly not billed, so on a credit-less account this
-  // over-reports by exactly one call per run. Erring high is the right
-  // direction for a quota tile. Best-effort: a usage-write failure must never
-  // fail the refresh.
-  await recordFoursquareUsage(db, "refresh", callsMade).catch(() => {});
+  // BILLED calls only, split by rate: a refused Premium attempt costs nothing
+  // and is excluded, because the free Pro allowance is 500/month and this
+  // function alone spends ~330 of it — there is no headroom for phantom calls.
+  // Best-effort: a usage-write failure must never fail the refresh.
+  await recordFoursquareUsage(db, "refresh", billedCalls, premiumCalls)
+      .catch(() => {});
 
   // Rewrite the client-facing index LAST, from the districts that exist, so
   // locating a user costs a single read no matter how many districts there
@@ -274,13 +287,17 @@ async function runDistrictRefresh(db, apiKey) {
   logger.info(
       `refreshDistrictVenues: ${succeeded}/${batch.length} districts ` +
           `refreshed, ${venueCount} venues, ${photoCount} with photos ` +
-          `(${callsMade} Foursquare calls billed at ` +
-          `${photosAvailable ? "Premium" : "Pro"} rate)`);
+          `(${billedCalls} calls billed — ${premiumCalls} Premium, ` +
+          `${billedCalls - premiumCalls} Pro` +
+          (refusedCalls ? `; ${refusedCalls} Premium refused, unbilled` : "") +
+          ")");
 
   return {
     succeeded,
     attempted: batch.length,
-    calls: callsMade,
+    calls: billedCalls,
+    premiumCalls,
+    refusedCalls,
     venues: venueCount,
     photos: photoCount,
     photosAvailable,
@@ -300,9 +317,9 @@ exports.runDistrictRefresh = runDistrictRefresh;
  * @param {boolean} [wantPhotos] False to skip the Premium attempt entirely —
  *   the caller sets this once one district has proven there are no credits, so
  *   the rest of the run doesn't pay a wasted call each to learn the same thing.
- * @return {Promise<{venues: Array<Object>, calls: number,
- *   photosIncluded: boolean}>} Stubs found, calls actually billed, and whether
- *   the answer came back with photos.
+ * @return {Promise<{venues: Array<Object>, billed: number, refused: number,
+ *   photosIncluded: boolean}>} Stubs found, billed request count (always 1),
+ *   whether a Premium attempt was refused, and whether the answer had photos.
  */
 async function searchDistrict(district, apiKey, wantPhotos = true) {
   const call = async (fields) => {
@@ -325,7 +342,7 @@ async function searchDistrict(district, apiKey, wantPhotos = true) {
     });
   };
 
-  let calls = 1;
+  let refused = 0;
   let photosIncluded = wantPhotos;
   let response = await call(wantPhotos ? PLACE_FIELDS : PLACE_FIELDS_NO_PHOTOS);
 
@@ -343,7 +360,7 @@ async function searchDistrict(district, apiKey, wantPhotos = true) {
         "— retrying at Pro rate without photos. Add Foursquare credits to " +
         "enable photos; no redeploy needed.");
     photosIncluded = false;
-    calls += 1;
+    refused = 1;
     response = await call(PLACE_FIELDS_NO_PHOTOS);
   }
 
@@ -357,7 +374,10 @@ async function searchDistrict(district, apiKey, wantPhotos = true) {
       .filter((v) => v !== null)
       .slice(0, MAX_VENUES_PER_DISTRICT);
 
-  return {venues, calls, photosIncluded};
+  // `billed` is always 1: exactly one request returned data. A refused Premium
+  // attempt is reported separately and NOT billed — it costs nothing and must
+  // not consume the free allowance.
+  return {venues, billed: 1, refused, photosIncluded};
 }
 
 /**

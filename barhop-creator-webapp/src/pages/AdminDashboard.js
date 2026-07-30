@@ -40,17 +40,17 @@ import {
   brandButton,
 } from '../components/ui/Brand';
 
-// Foursquare's free monthly allowance for PRO endpoints. This tile previously
-// said 500, which was wrong by 20x and made ordinary usage look near-limit.
-const FOURSQUARE_FREE_CALLS = 10000;
+// Foursquare's free monthly allowance for PRO endpoints. Small enough to be the
+// real constraint: the district refresh alone spends ~330/month, so this bar
+// genuinely matters rather than being decorative.
+const FOURSQUARE_FREE_CALLS = 500;
 
-// Owner venue lookups (searchFoursquarePlaces) are Pro and draw on the free
-// allowance above. The scheduled district refresh asks for photos, which is a
-// PREMIUM field with no free tier at all — those calls are billed from
-// purchased credits and are NOT covered by the 10 000, so counting them against
-// it would misreport both numbers. Shown separately for that reason.
+// PREMIUM calls (the district refresh, once it can request photos) have no free
+// allowance and bill from purchased credits at $10/10 000 — so they must not be
+// charged against the 500 above, or both numbers read wrong. Counted separately
+// via apiUsage.premiumCalls; Pro-billed is total − premium.
 const PREMIUM_NOTE =
-  'District refresh requests photos (Premium — billed from credits, no free allowance).';
+  'Premium calls bill from credits ($10 / 10 000) and do not use the free Pro allowance.';
 const CURRENT_MONTH = new Date().toISOString().slice(0, 7); // YYYY-MM
 
 const fmtNum = (n) => (n ?? 0).toLocaleString();
@@ -104,9 +104,15 @@ const TD_MUTED = 'py-3 pr-4 font-mono text-sm text-white/55';
 // --- Overview tab ---
 
 function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
-  // Only the Pro-rate calls (owner lookups) belong on the free-allowance bar.
-  const usagePct = Math.min((usage.search / FOURSQUARE_FREE_CALLS) * 100, 100);
-  const over = usage.search > FOURSQUARE_FREE_CALLS;
+  // Only Pro-billed calls draw on the free allowance. That is every call except
+  // the Premium ones, NOT just owner lookups — while the org has no credits the
+  // district refresh runs at Pro rate too and does consume the 500.
+  const proCalls = Math.max(usage.total - usage.premium, 0);
+  const usagePct = Math.min((proCalls / FOURSQUARE_FREE_CALLS) * 100, 100);
+  const over = proCalls > FOURSQUARE_FREE_CALLS;
+  // Worth a visual warning well before the cliff: at ~330/month from the
+  // refresh alone, "fine" and "over" are only a few owner lookups apart.
+  const nearLimit = !over && proCalls > FOURSQUARE_FREE_CALLS * 0.8;
 
   return (
     <div className="flex flex-col gap-8">
@@ -144,7 +150,7 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
           }
         />
         <p className="mt-4 font-mono text-3xl font-bold text-white">
-          {fmtNum(usage.search)}
+          {fmtNum(proCalls)}
           <span className="text-base font-normal text-white/50">
             {' '}
             / {fmtNum(FOURSQUARE_FREE_CALLS)} free Pro calls
@@ -153,18 +159,22 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
         <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
           <div
             className={`h-full rounded-full ${
-              over ? 'bg-brand-pink' : 'bg-brand-cool'
+              over
+                ? 'bg-brand-pink'
+                : nearLimit
+                  ? 'bg-brand-orange'
+                  : 'bg-brand-cool'
             }`}
             style={{ width: `${usagePct}%` }}
           />
         </div>
         <div className="mt-4 flex flex-col gap-1 font-mono text-sm text-white/60">
           <div className="flex flex-wrap gap-x-8 gap-y-1">
-            <span>Owner lookups (Pro): {fmtNum(usage.search)}</span>
+            <span>Scheduled refresh: {fmtNum(usage.refresh)}</span>
+            <span>Owner lookups: {fmtNum(usage.search)}</span>
             <span data-testid="usage-premium">
-              District refresh (Premium): {fmtNum(usage.refresh)}
+              Premium (credits): {fmtNum(usage.premium)}
             </span>
-            <span>Total: {fmtNum(usage.total)}</span>
           </div>
           <p className="text-xs text-white/45">{PREMIUM_NOTE}</p>
         </div>
@@ -982,6 +992,9 @@ function AdminDashboard() {
     total: usageDoc?.totalCalls || 0,
     refresh: usageDoc?.refreshCalls || 0,
     search: usageDoc?.searchCalls || 0,
+    // Absent on documents written before the Pro/Premium split was tracked,
+    // which correctly reads as "all of it was Pro-billed".
+    premium: usageDoc?.premiumCalls || 0,
   };
 
   const handleLogout = useCallback(async () => {
