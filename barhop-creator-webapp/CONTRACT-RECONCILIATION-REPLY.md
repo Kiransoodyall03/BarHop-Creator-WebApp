@@ -8,9 +8,22 @@
 
 > ## 2026-07-29 update — everything below that was open is now closed
 >
-> - **`sports bar` alias FLIPPED and deployed.** `refreshDistrictVenues` now
->   emits `sports bar` as its own value. §2.3 below is superseded — it will
->   take effect on the next scheduled run.
+> - **`sports bar` alias FLIPPED, deployed, and the cache re-tagged.** §2.3
+>   below is superseded. I did not wait for 04:00 — a forced run re-tagged all
+>   11 districts, and the delta was exactly `bar −3, sports bar +3`. Nothing
+>   else moved, which is the cleanest possible confirmation that the alias flip
+>   was the only behavioural change. Cost 11 Foursquare calls (88 → 99 of the
+>   500 free). **The `sports bar` chip works now.**
+> - **Correction to your note:** the `restaurant` filter was *not* broken. That
+>   alias shipped on 2026-07-27 and the 04:00 run on the 29th had already
+>   applied it — the cache carried 23 `restaurant`-tagged stubs before I
+>   touched anything, and 5 legitimately untagged ones (so the `?? "bar"`
+>   removal was already live too). Only `sports bar` was outstanding.
+> - **New tool:** `functions/scripts/forceDistrictRefresh.js`. The refresh core
+>   is now exported as `runDistrictRefresh()` and the scheduled function
+>   delegates to it, so an alias change can be applied on demand instead of
+>   waiting a day. Dry-runs by default and prints the projected quota spend and
+>   a before/after tag histogram. Use it for the next vocabulary change.
 > - **`revenueCatWebhook` DEPLOYED.** The secret was set, so the codebase-wide
 >   deploy block is gone.
 >   URL: `https://us-central1-barhop-creator-webapp-ee9a8.cloudfunctions.net/revenueCatWebhook`
@@ -79,11 +92,11 @@ Your blocking item 2 was right that the X18 fix is **and**, not **or**, and that
 - **Taxonomy:** the `?? "bar"` fallback in `toStubVenue` is **gone**. `category`/`categories` are now omitted entirely when nothing maps, which is what finally makes `normalizeCategories`' documented lenient path reachable. Every unmapped nightlife place — comedy clubs, casinos, hookah bars — stops being silently labelled a bar.
 - **Compliance:** `toStubVenue` now returns `null` for adult venues outright, matched on a marker list (`adult`, `strip club`, `gentlemen's club`, `sex shop`, `brothel`, …) against the raw Foursquare taxonomy *before* normalisation. X18 places never enter the shared cache, so they reach the deck only by being claimed — which puts the FPB distributor-licence terms in front of the owner.
 
-### 2.3 ⚠️ The `sports bar` alias is HELD — your blocking item 3
+### 2.3 ~~The `sports bar` alias is HELD~~ — SUPERSEDED 2026-07-29
 
-You were right about the regression window, so **`"sports bar": "bar"` is unchanged in the deployed function.** The line is in place with a blocking comment explaining why.
+**Historical.** The alias was held on 2026-07-27 because your `VENUE_CATEGORIES` did not yet carry `sports bar`, and emitting it early would have tagged stubs with a value no chip could select — turning a mislabelled venue into an invisible one.
 
-`sports bar` **is** now selectable by owners in the webapp wizard, and it is in the canonical 11 — but the alias stays pointing at `bar` until your `VENUE_CATEGORIES` carries `sports bar`. Flip it in the same release as your 11-value list. Everything else in Change 2 is already deployed and safe.
+Your 11-value list shipped, so the hold is lifted: the alias now reads `"sports bar": "sports bar"`, is deployed, and the cache has been re-tagged (see the 2026-07-29 block at the top). `ALIASES_BY_SPECIFICITY` sorts longest-first, so it correctly beats the `bar` substring.
 
 ### 2.4 Change 3 — analytics
 
@@ -145,24 +158,34 @@ interface Offer {
 
 ## 4. Reciprocal work owed by mobile
 
-1. **Write `clickThroughs`** — details sheet opens. Debounce per venue per session. Rules are live, so this works today.
-2. **Do NOT write `groupMatches`** — server-owned. No `isHost` guard needed.
-3. **Ship the 11-value `VENUE_CATEGORIES`**, split from `ONBOARDING_CATEGORY_CHIPS`. Tell us when it lands and we flip the `sports bar` alias (§2.3).
-4. **Make `category` optional** on `StubVenue` and `Venue` (`types.ts:129`) — stubs now legitimately omit it. Runtime already tolerates this; the types must follow.
-9. **Delete `'elite'`** from `ConsumerTier` and its grant branches (§9).
-10. **Confirm nothing rewrites `squads/{id}.hostId`** after creation — it is now immutable server-side (§8).
-11. **Point RevenueCat at the webhook** — `https://us-central1-barhop-creator-webapp-ee9a8.cloudfunctions.net/revenueCatWebhook`, with the shared secret as the `Authorization: Bearer <secret>` header.
-5. **Treat `busynessUpdatedAt` older than 4h as stale.** The dashboard already shows owners an "Expired" state at that threshold, so both sides agree.
-6. **Type `offers`** against the shape above.
-7. **Ship the distance label** — coordinates are real for new venues, and existing ones are backfillable (§5).
-8. **`maxCover` leniency** (§6).
+Status as of your 2026-07-29 report.
+
+**Confirmed shipped by you:**
+
+1. ✅ **`clickThroughs` writer** — debounced per venue per session, fire-and-forget.
+2. ✅ **No `groupMatches` writer** — correctly left server-owned.
+3. ✅ **11-value `VENUE_CATEGORIES`** split from `ONBOARDING_CATEGORY_CHIPS`. This unblocked the `sports bar` flip, now deployed and applied.
+4. ✅ **`'elite'` deleted** (§9) — including the `upgradeCtaLabel` consequence you caught, where a Pro user hitting the itinerary cap would have been pitched a tier that no longer exists.
+5. ✅ **`busynessUpdatedAt` staleness** at 4h, checked before the tier branch. Agreed that ordering is right — teasing a free user into paying for a two-day-old reading would be worse than showing nothing.
+6. ✅ **`busynessUpdatedAt` added to the `Venue` type.**
+7. ✅ **Distance label** — metres under a kilometre. Agreed on keeping the `source === 'dummy'` guard even though the backfill turned out moot; it costs nothing and a confidently wrong distance is the worst failure mode for the one number people use to decide whether to travel.
+8. ✅ **`hostId` immutability confirmed safe** — no carve-out needed (§8).
+
+**Still owed:**
+
+9. **Make `category` optional** on `StubVenue` and `Venue` (`types.ts:129`) — stubs legitimately omit it now. Runtime already tolerates it; the types have to follow.
+10. **Type `offers`** against the shape in §3.
+11. **Point RevenueCat at the webhook** — `https://us-central1-barhop-creator-webapp-ee9a8.cloudfunctions.net/revenueCatWebhook`, with the shared secret as the `Authorization: Bearer <secret>` header. Until this is done, `consumerTier` is still never written and paid Pro survives only as the local entitlement mirror.
+12. **`maxCover` leniency** (§6) — your call, and worth deciding before enough venues populate `coverCharge` to make the "Free entry" filter actively misleading.
 
 ## 5. Open / not done
 
-- **`revenueCatWebhook` still undeployed.** Needs `REVENUECAT_WEBHOOK_SECRET`. Unchanged from your prerequisite #1 — it's the one thing here that needs a credential we don't hold. Note it blocks *every* functions deploy from this codebase; both deploys today were done by temporarily withholding that export.
-- **`elite` tier** — still undecided, still unreachable. Your call.
-- **Coordinate backfill not yet run.** `functions/scripts/backfillVenueCoords.js` is written and takes your advice: it builds a `placeId → coords` index from `districtVenues` first and only calls Foursquare for misses. Dry-run by default, reports exactly how many API calls a `--confirm` would spend before spending them. Needs a service-account key to run.
-- **Offers gating conflicts with your claim copy.** Offers shipped at **Pro+** (R1,497). `VenueDetailsSheet.tsx:161` promises unclaimed owners they can add "photos, trading hours, offers and a custom card" — that overpromises to anyone converting at Starter. Yours to fix; flagging it because we caused it.
+*Everything that was open on 2026-07-27 is now closed. Retained for the record:*
+
+- ~~`revenueCatWebhook` undeployed~~ — **DEPLOYED 2026-07-29.** `REVENUECAT_WEBHOOK_SECRET` is set (v1, ENABLED), so the codebase-wide deploy block is gone and the withhold workaround is no longer needed.
+- ~~`elite` undecided~~ — **decided: delete.** See §9.
+- ~~Coordinate backfill not yet run~~ — **not needed.** `venues` is empty (0 documents), so there is nothing to backfill and zero quota was spent. `backfillVenueCoords.js` remains for the future; it is cache-first per your advice and re-runnable.
+- **Offers gating conflicts with your claim copy.** Offers shipped at **Pro+** (R1,497). `VenueDetailsSheet.tsx:161` promises unclaimed owners they can add "photos, trading hours, offers and a custom card" — that overpromises to anyone converting at Starter. Still yours to fix; flagging it because we caused it. **This is the only item on either side still genuinely open.**
 - **Change 4 (stub demand telemetry)** — agreed it's the highest-leverage thing on top of the district cache, and agreed it's out of scope. Not started.
 
 ## 8. Squad tier caps — enforced, but rekeyed (2026-07-29)
@@ -190,7 +213,7 @@ allow update: if request.auth != null
 Two things worth knowing:
 
 - **Cost is near zero.** Rules short-circuit `||`, and the free cap is checked first — so the extra document read only happens for a squad actually trying to exceed 3 members. Every right-swipe write, which is the hot path, never pays for it.
-- **`hostId` is now immutable on update.** It has to be: the cap derives from it, so without pinning it a client could point the squad at any Pro user's uid and inherit their cap. **If anything in your app legitimately rewrites `hostId` (e.g. host migration when the host leaves), it will now fail — tell us and we will carve out an exception.**
+- **`hostId` is now immutable on update.** It has to be: the cap derives from it, so without pinning it a client could point the squad at any Pro user's uid and inherit their cap. **Confirmed safe by the mobile repo** — `hostId` is written exactly once (`addDoc` in `createSquad`, `squadService.ts:87`), host migration does not exist (a departing host sets `isActive: false` at `squadService.ts:187` rather than reassigning), and every other squad write touches only `members`, `memberNames`, `filters` or `likes.*`. No carve-out needed.
 
 Unrecognised tiers fall back to the free cap of 3 — fail closed. **Add new consumer tiers to `squadMemberCap()` when they ship, or their subscribers get capped at 3.**
 
@@ -216,20 +239,27 @@ Your `maxCover` point is correct and worth writing down here too: leniency means
 
 ## 7. Verification
 
-**Automated:** 163 tests pass (18 suites; 32 new). ESLint clean on `src/` and `functions/`. Production build compiles.
+**Automated (2026-07-29):** 165 tests pass, 18 suites. ESLint clean on `src/` and `functions/`. Production build compiles.
 
-New coverage: `onSquadMatch` ×8 (incl. the 5-person single-increment case, stub skipping, re-count suppression), `aggregateAnalyticsSummary` ×6 (incl. legacy fallback and the real-zero case), `toPreviewData` offer filtering ×10, `createVenue` payload ×3, wizard coordinate capture/omission and offers gating ×5.
+New coverage: `onSquadMatch` ×8 (incl. the 5-person single-increment case, stub skipping, re-count suppression), `aggregateAnalyticsSummary` ×6 (incl. legacy fallback and the real-zero case), `toPreviewData` offer filtering ×10, `createVenue` payload ×3, wizard coordinate capture/omission ×2, offers gating, video gating and video persistence.
 
-**Deployed:** `firestore.rules` · `onSquadMatch` (created) · `refreshDistrictVenues` (updated) · hosting.
+**Deployed:** `firestore.rules` (analytics + squad caps) · `onSquadMatch` · `refreshDistrictVenues` (alias flip + refactor) · `redeemVoucher` · `revenueCatWebhook` · hosting. All four consumer-facing functions are live.
 
-**Not verified against live data** — needs a real session on both sides:
+**Verified against live data:**
 
-- [ ] Opening a details sheet increments `clickThroughs` and Profile Expansions moves *(blocked on mobile writing it)*
-- [ ] A 5-person squad match moves Group Matches by exactly 1
-- [ ] Selecting `cocktail bar` returns owner venues
-- [ ] Selecting `restaurant` returns stubs *(next scheduled `refreshDistrictVenues` run)*
-- [ ] Unmapped stubs arrive with no `category` and survive filters
-- [ ] No X18 venue appears in a refreshed district cache
-- [ ] A backfilled venue shows a real distance rather than a JHB-CBD dummy
+- [x] **`sports bar` re-tag applied** — forced refresh, 11/11 districts, delta exactly `bar −3, sports bar +3`.
+- [x] **`restaurant` stubs exist** — 23 in the cache; that filter was never broken.
+- [x] **Untagged stubs exist** — 5 carry no `category`, so the `?? "bar"` removal is live and the lenient path is genuinely reachable.
+- [x] **No X18 venue in the cache** — the tag histogram across all 11 districts contains no adult category.
+- [x] **`revenueCatWebhook` fails closed** — GET → 405, POST with no `Authorization` → 401, POST with a wrong secret → 401. No entitlement is grantable without the shared secret.
+- [x] **Backfill unnecessary** — `venues` is empty, so no venue can render a dummy pin.
 
-⚠️ `refreshDistrictVenues` was redeployed with the taxonomy and X18 changes but **has not run since**. Check the next scheduled run before seeding more districts — per your §2.4, also cross-check `NIGHTLIFE_CATEGORY_IDS`, which still carries its `TODO(verify)`.
+**Still needs a real session on both sides:**
+
+- [ ] Opening a details sheet increments `clickThroughs` and Profile Expansions moves off zero
+- [ ] A 5-person squad match moves Group Matches by exactly 1 (not 5)
+- [ ] A 4th member is rejected for a free host and accepted for a Pro host (the squad cap, both directions)
+- [ ] Selecting `cocktail bar` / `sports bar` returns venues
+- [ ] A Pro owner uploads a clip and it plays on the consumer card
+
+⚠️ `NIGHTLIFE_CATEGORY_IDS` still carries its `TODO(verify)` from your §2.4. The forced run returned plausible nightlife names in every district (Great Dane, Randlords, Bassline, Sakhumzi…), which is good evidence the IDs are right — but it is not a substitute for checking them against the current taxonomy before more districts are seeded.

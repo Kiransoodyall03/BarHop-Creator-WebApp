@@ -5,19 +5,41 @@
 // Scheduled once per curated district per day; the result is fanned out through
 // Firestore so every consumer-app user in a district reads ONE shared document
 // instead of calling Foursquare themselves. Cost scales with DISTRICT COUNT,
-// never user count (20 districts × 30 days = 600 calls/month ≈ $1.50; the first
-// 500 Pro calls are free, so ≤16 districts is free outright).
+// never user count — 11 districts × 30 days ≈ 330 calls/month regardless of
+// whether 10 or 100 000 people swipe.
 //
 // Deploy SCOPED — both this repo and the consumer-app repo deploy functions to
 // the same Firebase project, and an unscoped `--only functions` DELETES every
 // function this repo doesn't locally define:
 //     firebase deploy --only functions:refreshDistrictVenues
 //
-// Pricing guardrail: request Foursquare Pro (default) fields ONLY. Never add a
-// `fields` param naming a premium field (photos/tips/hours/rating) — that
-// reprices EVERY call from $15 to $18.75 CPM with no free allowance. Stubs
-// intentionally carry no images and no hours; media arrives when an owner
-// claims the venue in the Creator webapp, which is the incentive to claim it.
+// ── Pricing, corrected 2026-07-29 ───────────────────────────────────────────
+//
+// This header previously claimed "the first 500 Pro calls are free" and that
+// requesting photos costs ~$560/month. Both were wrong, and wrongly discouraged
+// the photo change:
+//
+//   * Pro's free tier is 10 000 calls/month, not 500. At ~330 we use ~3%.
+//   * ~$560/month is the cost of a SEPARATE Place Photos call PER VENUE. That
+//     is the thing to never do. Requesting photos INLINE via `fields` on the
+//     district search keeps it at one call per district per day and only
+//     changes the RATE:
+//
+//         Before (Pro, default fields)   330 calls   10 000 free      $0
+//         After  (Premium, +photos)      330 calls   $18.75 CPM      ≈$6.19
+//
+// So this function now runs at Premium rate DELIBERATELY, for one photo per
+// stub. Still never add a per-venue photo call, and never request other premium
+// fields (tips/hours/rating) — the rate is already paid, but each extra field
+// is more payload on every card in the deck.
+//
+// ⚠️  Premium has NO free allowance, so it requires purchased credits. As of
+// 2026-07-29 this org has none, and a `fields` list containing `photos` comes
+// back 429 "no API credits remaining". searchDistrict therefore falls back to a
+// Pro call without photos rather than failing — the deck keeps working and
+// cards show their 🍸 placeholder. Add credits at
+// foursquare.com/developers/orgs and photos start appearing on the next run
+// with no code change or redeploy.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -64,6 +86,35 @@ const MAX_DISTRICTS_PER_RUN = 40;
 // Keep each snapshot comfortably inside Firestore's 1 MiB document limit.
 const MAX_VENUES_PER_DISTRICT = 60;
 
+// 🔴 Passing `fields` AT ALL turns the defaults OFF, so every field a stub needs
+// must be named here. Omit `name` and every venue comes back nameless; omit
+// `latitude`/`longitude` and toStubVenue returns null for all of them and the
+// district lands EMPTY. That failure is silent — the request still returns 200.
+// Verified against the live API 2026-07-29: all seven names below resolve.
+const PLACE_FIELDS = [
+  "fsq_place_id",
+  "name",
+  "location",
+  "categories",
+  "latitude",
+  "longitude",
+  "photos",
+].join(",");
+
+// The same set minus `photos`. `photos` is the ONLY premium field here, so
+// dropping it is what turns a Premium call back into a Pro one — see
+// searchDistrict's fallback and the header's pricing note.
+const PLACE_FIELDS_NO_PHOTOS = PLACE_FIELDS
+    .split(",")
+    .filter((f) => f !== "photos")
+    .join(",");
+
+// Foursquare photo URLs assemble as `${prefix}${size}${suffix}`. Bounded rather
+// than `original`: South African mobile data is among the most expensive on the
+// continent, and a swipe deck pulling 2000px originals is a real uninstall
+// driver. 800px covers a full-bleed card on a 3x phone.
+const PHOTO_SIZE = "800x800";
+
 // > the 24h refresh cadence, so a single skipped run doesn't expire the cache.
 const SNAPSHOT_TTL_HOURS = 36;
 
@@ -79,145 +130,258 @@ exports.refreshDistrictVenues = onSchedule(
       retryCount: 1,
     },
     async () => {
-      const db = admin.firestore();
-
-      const districtsSnap = await db
-          .collection("districts")
-          .where("active", "==", true)
-          .get();
-
-      if (districtsSnap.empty) {
-        logger.warn(
-            "refreshDistrictVenues: no active districts configured; nothing to do");
-        return;
-      }
-
-      const districts = districtsSnap.docs.map((d) => ({id: d.id, ...d.data()}));
-      if (districts.length > MAX_DISTRICTS_PER_RUN) {
-        logger.error(
-            `refreshDistrictVenues: ${districts.length} active districts exceeds ` +
-            `the ${MAX_DISTRICTS_PER_RUN} ceiling — truncating. Raise the ceiling ` +
-            "deliberately if this growth is intended.");
-      }
-      const batch = districts.slice(0, MAX_DISTRICTS_PER_RUN);
-
-      const apiKey = FOURSQUARE_API_KEY.value();
-      const now = admin.firestore.Timestamp.now();
-      const expiresAt = admin.firestore.Timestamp.fromMillis(
-          now.toMillis() + SNAPSHOT_TTL_HOURS * 60 * 60 * 1000);
-
-      // Places already claimed by a PUBLISHED owner venue: the owner's real
-      // card must win, so this function never also emits a bare Foursquare stub
-      // for them. The consumer app dedupes on placeId too, but suppressing the
-      // stub at the source is the authoritative guarantee (and keeps snapshots
-      // smaller). Unpublished venues are intentionally NOT excluded — until an
-      // owner publishes, their card isn't live, so the stub is the right
-      // fallback. `.select` fetches only placeId, so this is one cheap read.
-      const claimedSnap = await db
-          .collection("venues")
-          .where("published", "==", true)
-          .select("placeId")
-          .get();
-      const claimedPlaceIds = new Set();
-      claimedSnap.forEach((doc) => {
-        const placeId = doc.get("placeId");
-        if (placeId) claimedPlaceIds.add(placeId);
-      });
-
-      let succeeded = 0;
-
-      // Sequential on purpose: a handful of districts a day needs no
-      // concurrency, and serial calls stay well clear of Foursquare's limits.
-      for (const district of batch) {
-        try {
-          // Drop stubs for venues an owner has already published (their card
-          // replaces the auto-generated one).
-          const venues = (await searchDistrict(district, apiKey))
-              .filter((v) => !claimedPlaceIds.has(v.placeId));
-
-          await db.collection("districtVenues").doc(district.id).set({
-            districtId: district.id,
-            name: district.name,
-            center: district.center,
-            radiusM: district.radiusM,
-            venues,
-            source: "foursquare",
-            fetchedAt: now,
-            expiresAt,
-          });
-
-          succeeded += 1;
-          // First-run verification aid: printing a few venue NAMES makes a
-          // wrong category filter (e.g. coffee shops instead of bars) obvious
-          // in the logs without opening Firestore.
-          const sampleNames = venues.slice(0, 5).map((v) => v.name).join(", ");
-          logger.info(
-              `refreshDistrictVenues: ${district.id} → ${venues.length} venues` +
-              (sampleNames ? ` (${sampleNames})` : ""));
-        } catch (error) {
-          // One bad district must not abort the rest — a stale snapshot for the
-          // others beats no snapshot.
-          logger.error(`refreshDistrictVenues: ${district.id} failed`, error);
-        }
-      }
-
-      // Record this run's Foursquare spend so the admin console can track it
-      // against the free tier. Best-effort — a usage-write failure must never
-      // fail the refresh.
-      await recordFoursquareUsage(db, "refresh", batch.length).catch(() => {});
-
-      // Rewrite the client-facing index LAST, from the districts that exist, so
-      // locating a user costs a single read no matter how many districts there
-      // are.
-      await db.collection("districtIndex").doc("current").set({
-        districts: batch.map((d) => ({
-          id: d.id,
-          name: d.name,
-          center: d.center,
-          radiusM: d.radiusM,
-        })),
-        updatedAt: now,
-      });
-
-      logger.info(
-          `refreshDistrictVenues: ${succeeded}/${batch.length} districts ` +
-          `refreshed (${succeeded} Foursquare Pro calls billed)`);
+      await runDistrictRefresh(admin.firestore(), FOURSQUARE_API_KEY.value());
     });
 
 /**
- * Runs one Pro-tier Place Search for a district. Default fields only — adding
- * a `fields` param naming a premium field reprices the call (see header).
- * @param {Object} district District config doc (center, radiusM, categoryIds?).
- * @param {string} apiKey Foursquare service key.
- * @return {Promise<Array<Object>>} StubVenues found in the district.
+ * The refresh itself, separated from the schedule so it can also be run on
+ * demand. CATEGORY_ALIASES changes only reach users on the next run, and
+ * waiting until 04:00 leaves a filter looking broken in the meantime — so
+ * `scripts/forceDistrictRefresh.js` calls this directly rather than anyone
+ * duplicating the logic or hand-editing snapshots.
+ *
+ * Exported from the MODULE but never re-exported by index.js, so the Functions
+ * runtime never sees it as a deployable trigger.
+ *
+ * @param {Object} db Firestore instance (Admin SDK).
+ * @param {string} apiKey Foursquare API key.
+ * @return {Promise<{succeeded: number, attempted: number}>} Run outcome.
  */
-async function searchDistrict(district, apiKey) {
-  const params = new URLSearchParams({
-    ll: `${district.center.latitude},${district.center.longitude}`,
-    radius: String(district.radiusM),
-    // Foursquare caps `limit` at 50.
-    limit: String(Math.min(MAX_VENUES_PER_DISTRICT, 50)),
-    fsq_category_ids: (district.categoryIds ?? NIGHTLIFE_CATEGORY_IDS).join(","),
-    // NO `fields` param — naming a premium field reprices Pro → Premium.
+async function runDistrictRefresh(db, apiKey) {
+  const districtsSnap = await db
+      .collection("districts")
+      .where("active", "==", true)
+      .get();
+
+  if (districtsSnap.empty) {
+    logger.warn(
+        "refreshDistrictVenues: no active districts configured; nothing to do");
+    return {succeeded: 0, attempted: 0};
+  }
+
+  const districts = districtsSnap.docs.map((d) => ({id: d.id, ...d.data()}));
+  if (districts.length > MAX_DISTRICTS_PER_RUN) {
+    logger.error(
+        `refreshDistrictVenues: ${districts.length} active districts exceeds ` +
+            `the ${MAX_DISTRICTS_PER_RUN} ceiling — truncating. Raise the ceiling ` +
+            "deliberately if this growth is intended.");
+  }
+  const batch = districts.slice(0, MAX_DISTRICTS_PER_RUN);
+
+  const now = admin.firestore.Timestamp.now();
+  const expiresAt = admin.firestore.Timestamp.fromMillis(
+      now.toMillis() + SNAPSHOT_TTL_HOURS * 60 * 60 * 1000);
+
+  // Places already claimed by a PUBLISHED owner venue: the owner's real
+  // card must win, so this function never also emits a bare Foursquare stub
+  // for them. The consumer app dedupes on placeId too, but suppressing the
+  // stub at the source is the authoritative guarantee (and keeps snapshots
+  // smaller). Unpublished venues are intentionally NOT excluded — until an
+  // owner publishes, their card isn't live, so the stub is the right
+  // fallback. `.select` fetches only placeId, so this is one cheap read.
+  const claimedSnap = await db
+      .collection("venues")
+      .where("published", "==", true)
+      .select("placeId")
+      .get();
+  const claimedPlaceIds = new Set();
+  claimedSnap.forEach((doc) => {
+    const placeId = doc.get("placeId");
+    if (placeId) claimedPlaceIds.add(placeId);
   });
 
-  const response = await fetch(`${PLACES_SEARCH_URL}?${params}`, {
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "X-Places-Api-Version": PLACES_API_VERSION,
-      "accept": "application/json",
-    },
+  let succeeded = 0;
+  let callsMade = 0;
+  let photoCount = 0;
+  let venueCount = 0;
+  // Once ONE district proves the account has no Premium credits, stop asking
+  // for photos for the rest of the run. Without this the fallback would double
+  // every district's call count (11 → 22) to learn the same thing 11 times.
+  let photosAvailable = true;
+
+  // Sequential on purpose: a handful of districts a day needs no
+  // concurrency, and serial calls stay well clear of Foursquare's limits.
+  for (const district of batch) {
+    try {
+      const result = await searchDistrict(district, apiKey, photosAvailable);
+      callsMade += result.calls;
+      if (!result.photosIncluded) photosAvailable = false;
+
+      // Drop stubs for venues an owner has already published (their card
+      // replaces the auto-generated one).
+      const venues = result.venues
+          .filter((v) => !claimedPlaceIds.has(v.placeId));
+
+      await db.collection("districtVenues").doc(district.id).set({
+        districtId: district.id,
+        name: district.name,
+        center: district.center,
+        radiusM: district.radiusM,
+        venues,
+        source: "foursquare",
+        fetchedAt: now,
+        expiresAt,
+      });
+
+      succeeded += 1;
+      venueCount += venues.length;
+      const withPhoto = venues.filter((v) => v.photoUrl).length;
+      photoCount += withPhoto;
+      // First-run verification aid: printing a few venue NAMES makes a
+      // wrong category filter (e.g. coffee shops instead of bars) obvious
+      // in the logs without opening Firestore.
+      const sampleNames = venues.slice(0, 5).map((v) => v.name).join(", ");
+      logger.info(
+          `refreshDistrictVenues: ${district.id} → ${venues.length} venues, ` +
+              `${withPhoto} with photos` +
+              (sampleNames ? ` (${sampleNames})` : ""));
+    } catch (error) {
+      // One bad district must not abort the rest — a stale snapshot for the
+      // others beats no snapshot.
+      logger.error(`refreshDistrictVenues: ${district.id} failed`, error);
+    }
+  }
+
+  if (venueCount > 0 && photoCount === 0) {
+    logger.warn(
+        "refreshDistrictVenues: NO venue got a photo. Expected if the " +
+        "Foursquare org has no credits (photos is a Premium field with no " +
+        "free allowance) — add credits and the next run picks them up.");
+  }
+
+  // Record this run's Foursquare spend so the admin console can track it.
+  // Counts REQUESTS MADE, not districts — the one district that discovers a
+  // Premium refusal makes two. That makes this a conservative upper bound: a
+  // 429 is almost certainly not billed, so on a credit-less account this
+  // over-reports by exactly one call per run. Erring high is the right
+  // direction for a quota tile. Best-effort: a usage-write failure must never
+  // fail the refresh.
+  await recordFoursquareUsage(db, "refresh", callsMade).catch(() => {});
+
+  // Rewrite the client-facing index LAST, from the districts that exist, so
+  // locating a user costs a single read no matter how many districts there
+  // are.
+  await db.collection("districtIndex").doc("current").set({
+    districts: batch.map((d) => ({
+      id: d.id,
+      name: d.name,
+      center: d.center,
+      radiusM: d.radiusM,
+    })),
+    updatedAt: now,
   });
+
+  logger.info(
+      `refreshDistrictVenues: ${succeeded}/${batch.length} districts ` +
+          `refreshed, ${venueCount} venues, ${photoCount} with photos ` +
+          `(${callsMade} Foursquare calls billed at ` +
+          `${photosAvailable ? "Premium" : "Pro"} rate)`);
+
+  return {
+    succeeded,
+    attempted: batch.length,
+    calls: callsMade,
+    venues: venueCount,
+    photos: photoCount,
+    photosAvailable,
+  };
+}
+
+exports.runDistrictRefresh = runDistrictRefresh;
+
+/**
+ * Runs one Place Search for a district, requesting a photo per venue.
+ *
+ * Premium rate when photos are requested (see header). Falls back to a Pro call
+ * without photos on a 429, so an org without credits still gets a working deck.
+ *
+ * @param {Object} district District config doc (center, radiusM, categoryIds?).
+ * @param {string} apiKey Foursquare service key.
+ * @param {boolean} [wantPhotos] False to skip the Premium attempt entirely —
+ *   the caller sets this once one district has proven there are no credits, so
+ *   the rest of the run doesn't pay a wasted call each to learn the same thing.
+ * @return {Promise<{venues: Array<Object>, calls: number,
+ *   photosIncluded: boolean}>} Stubs found, calls actually billed, and whether
+ *   the answer came back with photos.
+ */
+async function searchDistrict(district, apiKey, wantPhotos = true) {
+  const call = async (fields) => {
+    const params = new URLSearchParams({
+      ll: `${district.center.latitude},${district.center.longitude}`,
+      radius: String(district.radiusM),
+      // Foursquare caps `limit` at 50.
+      limit: String(Math.min(MAX_VENUES_PER_DISTRICT, 50)),
+      fsq_category_ids: (district.categoryIds ?? NIGHTLIFE_CATEGORY_IDS)
+          .join(","),
+      fields,
+    });
+
+    return fetch(`${PLACES_SEARCH_URL}?${params}`, {
+      headers: {
+        "Authorization": `Bearer ${apiKey}`,
+        "X-Places-Api-Version": PLACES_API_VERSION,
+        "accept": "application/json",
+      },
+    });
+  };
+
+  let calls = 1;
+  let photosIncluded = wantPhotos;
+  let response = await call(wantPhotos ? PLACE_FIELDS : PLACE_FIELDS_NO_PHOTOS);
+
+  // GRACEFUL DEGRADATION, and the reason this function still works on an
+  // account with no Foursquare credits. `photos` is a PREMIUM field and Premium
+  // has no free allowance, so an org without credits answers 429 with "no API
+  // credits remaining". Without this fallback that would throw for every
+  // district, no snapshot would be rewritten, and once the 36h expiresAt
+  // lapsed the consumer deck would empty out — a photo upgrade taking the whole
+  // deck down with it. Retrying without `photos` keeps the deck alive and
+  // simply means cards fall back to their 🍸 placeholder until credits exist.
+  if (response.status === 429 && photosIncluded) {
+    logger.warn(
+        `refreshDistrictVenues: ${district.id} premium (photos) call refused ` +
+        "— retrying at Pro rate without photos. Add Foursquare credits to " +
+        "enable photos; no redeploy needed.");
+    photosIncluded = false;
+    calls += 1;
+    response = await call(PLACE_FIELDS_NO_PHOTOS);
+  }
 
   if (!response.ok) {
     throw new Error(`Foursquare ${response.status}: ${await response.text()}`);
   }
 
   const body = await response.json();
-  return (body.results ?? [])
+  const venues = (body.results ?? [])
       .map(toStubVenue)
       .filter((v) => v !== null)
       .slice(0, MAX_VENUES_PER_DISTRICT);
+
+  return {venues, calls, photosIncluded};
+}
+
+/**
+ * Exactly ONE photo URL for a place, or null.
+ *
+ * Foursquare returns photos as `prefix` + `suffix` halves the caller joins
+ * around a size. We take the first — Foursquare orders by its own quality
+ * ranking — and store the assembled URL so the app never sees this format.
+ *
+ * NOTE: read from `place.photos` only. `place.categories[].icon` also carries
+ * prefix/suffix pairs, and using one would put a generic category glyph on the
+ * card instead of a photo of the venue.
+ *
+ * @param {Array<object>} photos Raw photos array from the place payload.
+ * @return {?string} Ready-to-render URL, or null when there is no usable photo.
+ */
+function firstPhotoUrl(photos) {
+  if (!Array.isArray(photos)) return null;
+  for (const photo of photos) {
+    if (photo?.prefix && photo?.suffix) {
+      return `${photo.prefix}${PHOTO_SIZE}${photo.suffix}`;
+    }
+  }
+  return null;
 }
 
 /**
@@ -253,6 +417,7 @@ function toStubVenue(place) {
   if (isAdultVenue(place.categories)) return null;
 
   const categories = normalizeCategories(place.categories);
+  const photoUrl = firstPhotoUrl(place.photos);
 
   // `category`/`categories` are OMITTED, never defaulted, when nothing maps.
   // A `category: "bar"` fallback used to hide here, and it silently mislabelled
@@ -270,6 +435,10 @@ function toStubVenue(place) {
     ...(categories.length ?
       {category: categories[0], categories} :
       {}),
+    // Absent when the place has no photo — the card falls back to 🍸 rather
+    // than rendering a broken image. Never written as null: the app tests
+    // presence, and inflateStub maps this straight into `images[]`.
+    ...(photoUrl ? {photoUrl} : {}),
     latitude,
     longitude,
   };

@@ -40,7 +40,17 @@ import {
   brandButton,
 } from '../components/ui/Brand';
 
-const FOURSQUARE_FREE_CALLS = 500;
+// Foursquare's free monthly allowance for PRO endpoints. This tile previously
+// said 500, which was wrong by 20x and made ordinary usage look near-limit.
+const FOURSQUARE_FREE_CALLS = 10000;
+
+// Owner venue lookups (searchFoursquarePlaces) are Pro and draw on the free
+// allowance above. The scheduled district refresh asks for photos, which is a
+// PREMIUM field with no free tier at all — those calls are billed from
+// purchased credits and are NOT covered by the 10 000, so counting them against
+// it would misreport both numbers. Shown separately for that reason.
+const PREMIUM_NOTE =
+  'District refresh requests photos (Premium — billed from credits, no free allowance).';
 const CURRENT_MONTH = new Date().toISOString().slice(0, 7); // YYYY-MM
 
 const fmtNum = (n) => (n ?? 0).toLocaleString();
@@ -94,8 +104,9 @@ const TD_MUTED = 'py-3 pr-4 font-mono text-sm text-white/55';
 // --- Overview tab ---
 
 function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
-  const usagePct = Math.min((usage.total / FOURSQUARE_FREE_CALLS) * 100, 100);
-  const over = usage.total > FOURSQUARE_FREE_CALLS;
+  // Only the Pro-rate calls (owner lookups) belong on the free-allowance bar.
+  const usagePct = Math.min((usage.search / FOURSQUARE_FREE_CALLS) * 100, 100);
+  const over = usage.search > FOURSQUARE_FREE_CALLS;
 
   return (
     <div className="flex flex-col gap-8">
@@ -133,10 +144,10 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
           }
         />
         <p className="mt-4 font-mono text-3xl font-bold text-white">
-          {fmtNum(usage.total)}
+          {fmtNum(usage.search)}
           <span className="text-base font-normal text-white/50">
             {' '}
-            / {fmtNum(FOURSQUARE_FREE_CALLS)} free calls
+            / {fmtNum(FOURSQUARE_FREE_CALLS)} free Pro calls
           </span>
         </p>
         <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-white/10">
@@ -147,9 +158,15 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
             style={{ width: `${usagePct}%` }}
           />
         </div>
-        <div className="mt-4 flex flex-wrap gap-x-8 gap-y-1 font-mono text-sm text-white/60">
-          <span>Scheduled refresh: {fmtNum(usage.refresh)}</span>
-          <span>Owner lookups: {fmtNum(usage.search)}</span>
+        <div className="mt-4 flex flex-col gap-1 font-mono text-sm text-white/60">
+          <div className="flex flex-wrap gap-x-8 gap-y-1">
+            <span>Owner lookups (Pro): {fmtNum(usage.search)}</span>
+            <span data-testid="usage-premium">
+              District refresh (Premium): {fmtNum(usage.refresh)}
+            </span>
+            <span>Total: {fmtNum(usage.total)}</span>
+          </div>
+          <p className="text-xs text-white/45">{PREMIUM_NOTE}</p>
         </div>
       </div>
 
