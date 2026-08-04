@@ -13,6 +13,7 @@ import {
   GradientLine,
   MarketingNav,
   MarketingPage,
+  PUBLIC_NAV_LINKS,
   OrDivider,
   OrbitRings,
   SectionCopy,
@@ -65,7 +66,12 @@ function Login() {
   return (
     <MarketingPage
       // Already on /login, so the nav drops its Login entry.
-      nav={<MarketingNav links={[]} cta={{ label: 'Get Started', to: '/register' }} />}
+      nav={
+        <MarketingNav
+          links={PUBLIC_NAV_LINKS.filter((link) => link.to !== '/login')}
+          cta={{ label: 'Get Started', to: '/register' }}
+        />
+      }
     >
       <Band
         tone="dark"

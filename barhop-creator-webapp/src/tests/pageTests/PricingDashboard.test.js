@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import PricingDashboard from '../../pages/PricingDashboard.js';
 import { useError } from '../../context/ErrorContext.js';
 import { initializeSubscription } from '../../firebase/subscriptionService.js';
+import { TERMS_VERSION } from '../../data/platform.js';
 
 let mockOutletContext = { activeVenue: { id: 'venue-1' } };
 let mockSearchParams = new URLSearchParams();
@@ -29,6 +30,19 @@ jest.mock('../../context/ErrorContext');
 jest.mock('../../firebase/subscriptionService', () => ({
   initializeSubscription: jest.fn(),
 }));
+
+// The ECTA s43(2) review step sits between picking a plan and Paystack.
+// Both boxes must be ticked before checkout can start.
+const acceptConsent = () => {
+  fireEvent.click(screen.getByTestId('consent-terms'));
+  fireEvent.click(screen.getByTestId('consent-activation'));
+};
+
+const expectedConsent = {
+  termsVersion: TERMS_VERSION,
+  acceptedAt: expect.any(String),
+  immediateActivation: true,
+};
 
 describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
   const mockShowError = jest.fn();
@@ -125,7 +139,52 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     });
   });
 
-  it('starts an annual Pro checkout and redirects to Paystack', async () => {
+  it('opens the order review instead of redirecting straight to Paystack', () => {
+    render(<PricingDashboard />);
+
+    fireEvent.click(screen.getByTestId('plan-cta-pro'));
+
+    expect(initializeSubscription).not.toHaveBeenCalled();
+    expect(screen.getByTestId('checkout-review')).toBeInTheDocument();
+    expect(screen.getByTestId('review-plan')).toHaveTextContent('Pro');
+    expect(screen.getByTestId('review-interval')).toHaveTextContent('Annually');
+    expect(screen.getByTestId('review-total')).toHaveTextContent('R14,970');
+    // Matrix is replaced while reviewing, so the buyer cannot pick twice.
+    expect(screen.queryByTestId('plan-card-pro')).not.toBeInTheDocument();
+  });
+
+  it('blocks checkout until both consent boxes are ticked', () => {
+    render(<PricingDashboard />);
+    fireEvent.click(screen.getByTestId('plan-cta-pro'));
+
+    expect(screen.getByTestId('checkout-confirm')).toBeDisabled();
+
+    // Terms alone is not enough — the immediate-activation consent is what
+    // carries the ECTA s42(2)(d) cooling-off exclusion.
+    fireEvent.click(screen.getByTestId('consent-terms'));
+    expect(screen.getByTestId('checkout-confirm')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('consent-activation'));
+    expect(screen.getByTestId('checkout-confirm')).not.toBeDisabled();
+
+    // Un-ticking either one re-blocks it.
+    fireEvent.click(screen.getByTestId('consent-terms'));
+    expect(screen.getByTestId('checkout-confirm')).toBeDisabled();
+    expect(initializeSubscription).not.toHaveBeenCalled();
+  });
+
+  it('returns to the matrix from the review step without charging', () => {
+    render(<PricingDashboard />);
+
+    fireEvent.click(screen.getByTestId('plan-cta-pro'));
+    fireEvent.click(screen.getByTestId('checkout-review-back'));
+
+    expect(screen.queryByTestId('checkout-review')).not.toBeInTheDocument();
+    expect(screen.getByTestId('plan-card-pro')).toBeInTheDocument();
+    expect(initializeSubscription).not.toHaveBeenCalled();
+  });
+
+  it('starts an annual Pro checkout with consent and redirects to Paystack', async () => {
     let resolveCheckout;
     initializeSubscription.mockReturnValue(
       new Promise((resolve) => {
@@ -135,17 +194,19 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     render(<PricingDashboard />);
 
     fireEvent.click(screen.getByTestId('plan-cta-pro'));
+    acceptConsent();
+    fireEvent.click(screen.getByTestId('checkout-confirm'));
 
     expect(initializeSubscription).toHaveBeenCalledWith({
       tier: 'pro',
       interval: 'annual',
       venueId: 'venue-1',
+      consent: expectedConsent,
     });
-    expect(screen.getByTestId('plan-cta-pro')).toHaveTextContent(
+    expect(screen.getByTestId('checkout-confirm')).toHaveTextContent(
       'Redirecting…'
     );
-    expect(screen.getByTestId('plan-cta-starter')).toBeDisabled();
-    expect(screen.getByTestId('plan-cta-enterprise')).toBeDisabled();
+    expect(screen.getByTestId('checkout-confirm')).toBeDisabled();
 
     resolveCheckout({ success: true, url: 'https://paystack.test/checkout' });
     await waitFor(() =>
@@ -163,11 +224,17 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     fireEvent.click(screen.getByTestId('billing-toggle-monthly'));
     fireEvent.click(screen.getByTestId('plan-cta-starter'));
 
+    expect(screen.getByTestId('review-total')).toHaveTextContent('R497');
+
+    acceptConsent();
+    fireEvent.click(screen.getByTestId('checkout-confirm'));
+
     await waitFor(() =>
       expect(initializeSubscription).toHaveBeenCalledWith({
         tier: 'starter',
         interval: 'monthly',
         venueId: 'venue-1',
+        consent: expectedConsent,
       })
     );
   });
@@ -183,17 +250,23 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     expect(initializeSubscription).not.toHaveBeenCalled();
   });
 
-  it('shows an error toast and re-enables buttons when checkout fails', async () => {
+  it('shows an error toast and re-enables confirm when checkout fails', async () => {
     initializeSubscription.mockRejectedValue(new Error('Paystack is down'));
     render(<PricingDashboard />);
 
     fireEvent.click(screen.getByTestId('plan-cta-pro'));
+    acceptConsent();
+    fireEvent.click(screen.getByTestId('checkout-confirm'));
 
     await waitFor(() =>
       expect(mockShowError).toHaveBeenCalledWith('Paystack is down')
     );
-    expect(screen.getByTestId('plan-cta-pro')).not.toBeDisabled();
-    expect(screen.getByTestId('plan-cta-pro')).toHaveTextContent('Choose Pro');
+    // Stay on the review step with consent intact so the buyer can retry.
+    expect(screen.getByTestId('checkout-review')).toBeInTheDocument();
+    expect(screen.getByTestId('checkout-confirm')).not.toBeDisabled();
+    expect(screen.getByTestId('checkout-confirm')).toHaveTextContent(
+      'Continue to payment'
+    );
     expect(window.location.href).toBe('');
   });
 
@@ -287,12 +360,15 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
 
       fireEvent.click(screen.getByTestId('upgrade-plan-button'));
       fireEvent.click(screen.getByTestId('plan-cta-enterprise'));
+      acceptConsent();
+      fireEvent.click(screen.getByTestId('checkout-confirm'));
 
       await waitFor(() =>
         expect(initializeSubscription).toHaveBeenCalledWith({
           tier: 'enterprise',
           interval: 'annual',
           venueId: 'venue-1',
+          consent: expectedConsent,
         })
       );
       await waitFor(() =>

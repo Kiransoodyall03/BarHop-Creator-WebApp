@@ -213,13 +213,15 @@ function BusinessProfile() {
             help="Format: YYYY/NNNNNN/NN."
             error={errors.cipcRegistrationNumber}
           />
+          {/* BarHop is not a VAT vendor, so subscription invoices carry no
+              VAT — this field is stored for the venue's own records only. */}
           <Field
             label="SARS VAT Number"
             testId="bp-vat"
             value={form.sarsVatNumber}
             onChange={setField('sarsVatNumber')}
             placeholder="4XXXXXXXXX"
-            help="Your 10-digit VAT number is required to generate legally compliant tax invoices for your subscription."
+            help="Optional. BarHop is not a registered VAT vendor, so no VAT is charged on your subscription. We store this on your business record for your own accounting."
             error={errors.sarsVatNumber}
           />
         </div>

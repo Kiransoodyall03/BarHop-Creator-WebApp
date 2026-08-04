@@ -256,7 +256,7 @@ exports.initializePaystackSubscription = onCall(
         throw new HttpsError("unauthenticated", "User must be logged in.");
       }
 
-      const {tier, interval, venueId, origin} = request.data || {};
+      const {tier, interval, venueId, origin, consent} = request.data || {};
       const plan = TIER_PLANS[tier] && TIER_PLANS[tier][interval];
       if (!plan) {
         throw new HttpsError("invalid-argument", "Unknown subscription plan.");
@@ -291,6 +291,17 @@ exports.initializePaystackSubscription = onCall(
         }
       }
 
+      // The checkout review step records that the buyer accepted the Terms
+      // and asked for immediate activation. Stamp it onto the transaction:
+      // it is the evidence that the ECTA s42(2)(d) exclusion applies, so
+      // the 7-day s44 cooling-off right does not. Normalised server-side —
+      // never trust the shape the client sent.
+      const consentRecord = consent ? {
+        termsVersion: String(consent.termsVersion || "unknown"),
+        acceptedAt: String(consent.acceptedAt || new Date().toISOString()),
+        immediateActivation: consent.immediateActivation === true,
+      } : null;
+
       // ownerId + venueId + tierLevel ride on the transaction so the
       // webhook can fulfil the resulting charge.success event.
       const body = await paystackPost(
@@ -300,7 +311,7 @@ exports.initializePaystackSubscription = onCall(
             plan: plan.planCode,
             callback_url: `${appUrl}/plans?checkout=success`,
             metadata: {ownerId, venueId: venueId || null, tierLevel: tier,
-              interval},
+              interval, consent: consentRecord},
           });
 
       return {success: true, url: body.data.authorization_url};

@@ -866,7 +866,7 @@ function Register() {
   return (
     <MarketingPage
       // Already on /register, so the nav drops its Get Started CTA.
-      nav={<MarketingNav links={[{ label: 'Login', to: '/login' }]} cta={null} />}
+      nav={<MarketingNav cta={null} />}
     >
       <MarketingSection tone="dark">
         <OrbitRings rings={AUTH_RINGS.wide} />

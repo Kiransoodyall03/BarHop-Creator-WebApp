@@ -24,6 +24,10 @@ import Settings from './pages/Settings';
 import PricingDashboard from './pages/PricingDashboard';
 import Reservations from './pages/Reservations';
 import PrivacyPolicy from './pages/PrivacyPolicy';
+import Terms from './pages/Terms';
+import Refunds from './pages/Refunds';
+import Legal from './pages/Legal';
+import Pricing from './pages/Pricing';
 import AdminDashboard from './pages/AdminDashboard';
 import DashboardLayout from './components/DashboardLayout';
 import { isAdmin } from './config/admin';
@@ -84,9 +88,17 @@ function App() {
             <VerificationProvider>
               <Router>
                 <Routes>
-                  {/* Public Routes */}
+                  {/* Public Routes.
+                      /pricing and the four legal documents are deliberately
+                      unguarded: ECTA s43 requires them to be available
+                      BEFORE anyone transacts, and Paystack's onboarding
+                      audit browses the site signed out. */}
                   <Route path="/" element={<Landing />} />
+                  <Route path="/pricing" element={<Pricing />} />
                   <Route path="/privacy" element={<PrivacyPolicy />} />
+                  <Route path="/terms" element={<Terms />} />
+                  <Route path="/refunds" element={<Refunds />} />
+                  <Route path="/legal" element={<Legal />} />
                   <Route
                     path="/register"
                     element={

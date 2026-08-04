@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { SUPPORT_EMAIL } from '../../data/platform';
+import { ChevronDownIcon } from '@heroicons/react/24/outline';
+import { LEGAL_LINKS, PLATFORM_LEGAL, SUPPORT_EMAIL } from '../../data/platform';
 import { Logo, OrbitRings, RING, SegmentedRule } from './Decor';
 
 // The public site's design kit: Landing, Login and Register.
@@ -24,8 +25,6 @@ import { Logo, OrbitRings, RING, SegmentedRule } from './Decor';
 const FOOTER = {
   about:
     'This business was soley started by myself, Kiran Soodyall with the intent of creating a project that people like myself can use with their friends. I hope it reaches similar groups of friends like my own and contributes in some way to make their lives more enjoyable; however small it may be.',
-  // TODO: replace with BarHop's real support number before launch.
-  phone: '+27 61 424 7839',
   socials: {
     facebook: 'https://facebook.com/barhop',
     instagram: 'https://instagram.com/barhop',
@@ -41,10 +40,88 @@ const NAV_LINK =
 const NAV_CTA =
   'flex items-center whitespace-nowrap bg-brand-warm px-3.5 font-display text-sm font-bold text-white transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white sm:px-10 sm:text-xl lg:text-[18px]';
 
-// `links` are the plain text entries; `cta` is the single warm-gradient
-// button on the right. Pages drop whichever entry points at themselves.
+// A nav entry that opens a panel of sub-links instead of navigating.
+// Deliberately built from useState/useRef alone: this module may only
+// import <Link> from react-router-dom (see the header note), so no
+// useLocation-based auto-close — clicking an item closes it instead.
+function NavDropdown({ label, items }) {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef(null);
+  const buttonRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const onPointerDown = (event) => {
+      if (!wrapperRef.current?.contains(event.target)) setOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={wrapperRef} className="relative flex items-stretch">
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        data-testid="nav-dropdown-toggle"
+        onClick={() => setOpen((wasOpen) => !wasOpen)}
+        className={`${NAV_LINK} gap-1`}
+      >
+        {label}
+        <ChevronDownIcon
+          aria-hidden="true"
+          className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {open && (
+        <ul
+          data-testid="nav-dropdown-panel"
+          className="absolute right-0 top-full z-50 min-w-[220px] border border-brand-hairline bg-white py-2 shadow-[0_8px_24px_rgba(0,0,0,0.14)]"
+        >
+          {items.map((item) => (
+            <li key={item.to}>
+              <Link
+                to={item.to}
+                onClick={() => setOpen(false)}
+                className="block whitespace-nowrap px-5 py-2 font-display text-sm font-bold text-brand-ink transition-colors hover:bg-[#F0F0F0] hover:text-brand-pink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-pink sm:text-base"
+              >
+                {item.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// The public site's nav entries, in order. Pages drop whichever entry
+// points at themselves — see Login and Register.
+export const PUBLIC_NAV_LINKS = [
+  { label: 'Pricing', to: '/pricing' },
+  { label: 'Legal', items: LEGAL_LINKS },
+  { label: 'Login', to: '/login' },
+];
+
+// `links` are the entries left of the CTA: `{ label, to }` renders a plain
+// link, `{ label, items }` renders a dropdown. `cta` is the single
+// warm-gradient button on the right.
 export function MarketingNav({
-  links = [{ label: 'Login', to: '/login' }],
+  links = PUBLIC_NAV_LINKS,
   cta = { label: 'Get Started', to: '/register' },
 }) {
   return (
@@ -62,11 +139,19 @@ export function MarketingNav({
 
         <div className="flex-1" />
 
-        {links.map((link) => (
-          <Link key={link.to} to={link.to} className={NAV_LINK}>
-            {link.label}
-          </Link>
-        ))}
+        {links.map((link) =>
+          link.items ? (
+            <NavDropdown
+              key={link.label}
+              label={link.label}
+              items={link.items}
+            />
+          ) : (
+            <Link key={link.to} to={link.to} className={NAV_LINK}>
+              {link.label}
+            </Link>
+          )
+        )}
         {cta && (
           <Link to={cta.to} className={NAV_CTA}>
             {cta.label}
@@ -167,10 +252,10 @@ export function MarketingFooter() {
               </li>
               <li>
                 <a
-                  href={`tel:${FOOTER.phone.replace(/\s/g, '')}`}
+                  href={`tel:${PLATFORM_LEGAL.phone.replace(/\s/g, '')}`}
                   className="hover:text-brand-pink hover:underline"
                 >
-                  {FOOTER.phone}
+                  {PLATFORM_LEGAL.phone}
                 </a>
               </li>
             </ul>
@@ -180,17 +265,20 @@ export function MarketingFooter() {
             <h3 className="font-mono text-xl font-normal text-black sm:text-2xl">
               Legal
             </h3>
-            <ul className="mt-3 space-y-1 font-mono text-base text-brand-muted sm:text-xl">
-              <li>
-                <Link
-                  to="/privacy"
-                  className="hover:text-brand-pink hover:underline"
-                >
-                  Privacy Policy
-                </Link>
-              </li>
-              {/* TODO: no /terms route exists yet — wire up once the page ships. */}
-              <li>Terms of Service</li>
+            <ul
+              data-testid="footer-legal-links"
+              className="mt-3 space-y-1 font-mono text-base text-brand-muted sm:text-xl"
+            >
+              {LEGAL_LINKS.map((link) => (
+                <li key={link.to}>
+                  <Link
+                    to={link.to}
+                    className="hover:text-brand-pink hover:underline"
+                  >
+                    {link.label}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
         </div>

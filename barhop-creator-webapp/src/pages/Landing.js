@@ -260,10 +260,13 @@ function Landing() {
                 no loopholes
               </strong>
               . We offer annual and monthly subscriptions at 3 tiers which scale
-              with your needs as your business grows.
+              with your needs as your business grows — from R497 a month.
             </p>
-            <div className="flex lg:justify-end">
-              <Link to="/register" className={marketingButton('warm', 'lg')}>
+            <div className="flex gap-3 lg:justify-end">
+              <Link to="/pricing" className={marketingButton('warm', 'lg')}>
+                See Pricing
+              </Link>
+              <Link to="/register" className={marketingButton('outline', 'lg')}>
                 Get Started
               </Link>
             </div>
