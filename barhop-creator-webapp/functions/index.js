@@ -3,6 +3,7 @@ const {onCall, onRequest, HttpsError} =
 const admin = require("firebase-admin");
 const crypto = require("crypto");
 const {recordFoursquareUsage} = require("./foursquareUsage");
+const financeSources = require("./financeSources");
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -788,6 +789,29 @@ const ADMIN_EMAILS = ["kiransoodyall03@gmail.com"];
  * Throws unless the caller is a signed-in, allowlisted admin.
  * @param {Object} request The callable request.
  */
+/**
+ * Normalises an optional secret's value.
+ *
+ * Secret Manager entries for AdMob / RevenueCat must EXIST before any
+ * deploy from this codebase succeeds, but the operator will not have real
+ * credentials at that point. Placeholder values are therefore expected and
+ * must read as "not configured" rather than being sent to an API.
+ *
+ * @param {string|undefined} value Raw environment value.
+ * @return {string} The trimmed value, or "" when it is a placeholder.
+ */
+function cleanSecret(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const placeholders = ["unset", "none", "todo", "placeholder", "changeme"];
+  return placeholders.includes(text.toLowerCase()) ? "" : text;
+}
+
+/**
+ * Rejects any caller that is not an allowlisted admin account.
+ *
+ * @param {Object} request The callable request.
+ */
 function assertAdmin(request) {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "User must be logged in.");
@@ -798,12 +822,44 @@ function assertAdmin(request) {
   }
 }
 
-// Revenue & subscriptions for the admin console, pulled live from Paystack:
-// MRR from active subscriptions, per-tier active counts, this month's
-// transaction volume, and the most recent successful charges. (Venue / owner /
-// usage figures are read live with Firestore listeners, not here.)
+// How many months of history the Revenue & Expenses charts and the
+// Predict Revenue regression run over.
+const FINANCE_HISTORY_MONTHS = 12;
+
+// Revenue & subscriptions for the admin console. Three external feeds:
+// Paystack (B2B venue subscriptions), AdMob (consumer ad earnings) and
+// RevenueCat (consumer in-app subscriptions). Expenses are NOT here — they
+// live in Firestore and the page reads them with a live listener, same as
+// venue / owner / usage figures.
+//
+// Only Paystack is load-bearing. AdMob and RevenueCat report their own
+// {status} and the tab renders around whichever are missing, so the
+// business-critical subscription numbers never depend on an ad account
+// being wired up.
+//
+// SECRETS TRAP: firebase-tools validates every secret named below before
+// ANY deploy from this codebase — an unset one blocks even unrelated
+// scoped deploys. Create all five before deploying; a placeholder value is
+// fine, the code treats anything falsy or "unset" as not-configured:
+//   firebase functions:secrets:set ADMOB_PUBLISHER_ID
+//   firebase functions:secrets:set ADMOB_CLIENT_ID
+//   firebase functions:secrets:set ADMOB_CLIENT_SECRET
+//   firebase functions:secrets:set ADMOB_REFRESH_TOKEN
+//   firebase functions:secrets:set REVENUECAT_API_KEY
+//   firebase functions:secrets:set REVENUECAT_PROJECT_ID
 exports.getAdminRevenue = onCall(
-    {secrets: ["PAYSTACK_SECRET_KEY"]},
+    {
+      secrets: [
+        "PAYSTACK_SECRET_KEY",
+        "ADMOB_PUBLISHER_ID",
+        "ADMOB_CLIENT_ID",
+        "ADMOB_CLIENT_SECRET",
+        "ADMOB_REFRESH_TOKEN",
+        "REVENUECAT_API_KEY",
+        "REVENUECAT_PROJECT_ID",
+      ],
+      timeoutSeconds: 120,
+    },
     async (request) => {
       assertAdmin(request);
       const secret = process.env.PAYSTACK_SECRET_KEY;
@@ -852,6 +908,41 @@ exports.getAdminRevenue = onCall(
               (tx.plan_object && tx.plan_object.name) || "",
           }));
 
+      // The three history/consumer feeds run in parallel — each resolves to
+      // its own {status} envelope and never rejects, so one dead account
+      // cannot take the whole tab down.
+      const months = financeSources.recentMonthKeys(FINANCE_HISTORY_MONTHS);
+      const [paystackHistory, admob, revenueCat] = await Promise.all([
+        financeSources.fetchPaystackHistory(paystackGet, secret, months),
+        financeSources.fetchAdMobRevenue({
+          publisherId: cleanSecret(process.env.ADMOB_PUBLISHER_ID),
+          clientId: cleanSecret(process.env.ADMOB_CLIENT_ID),
+          clientSecret: cleanSecret(process.env.ADMOB_CLIENT_SECRET),
+          refreshToken: cleanSecret(process.env.ADMOB_REFRESH_TOKEN),
+        }, months),
+        financeSources.fetchRevenueCatOverview(
+            cleanSecret(process.env.REVENUECAT_API_KEY),
+            cleanSecret(process.env.REVENUECAT_PROJECT_ID)),
+      ]);
+
+      // One row per month, already merged, so the client charts a single
+      // aligned series instead of reconciling three shapes itself.
+      const history = months.map((key) => {
+        const pay = paystackHistory.byMonth[key] ||
+          {volumeCents: 0, count: 0};
+        const ads = admob.byMonth[key] ||
+          {earningsCents: 0, impressions: 0, clicks: 0};
+        return {
+          month: key,
+          subscriptionCents: pay.volumeCents,
+          transactionCount: pay.count,
+          adCents: ads.earningsCents,
+          adImpressions: ads.impressions,
+          adClicks: ads.clicks,
+          totalCents: pay.volumeCents + ads.earningsCents,
+        };
+      });
+
       return {
         generatedAt: new Date().toISOString(),
         mrrCents: Math.round(mrrCents),
@@ -862,5 +953,17 @@ exports.getAdminRevenue = onCall(
           count: totals.total_transactions || 0,
         },
         recentTransactions,
+        history,
+        consumer: revenueCat,
+        ads: {
+          status: admob.status,
+          currency: admob.currency,
+          message: admob.message || null,
+        },
+        sources: {
+          paystack: paystackHistory.status,
+          admob: admob.status,
+          revenueCat: revenueCat.status,
+        },
       };
     });

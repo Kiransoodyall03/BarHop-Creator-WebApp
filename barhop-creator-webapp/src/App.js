@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import {
   BrowserRouter as Router,
   Routes,
@@ -28,9 +28,14 @@ import Terms from './pages/Terms';
 import Refunds from './pages/Refunds';
 import Legal from './pages/Legal';
 import Pricing from './pages/Pricing';
-import AdminDashboard from './pages/AdminDashboard';
 import DashboardLayout from './components/DashboardLayout';
 import { isAdmin } from './config/admin';
+
+// Code-split: the admin console pulls in recharts for the finance tabs, which
+// is ~124 kB gzipped. Exactly one account can reach /admin, so making every
+// public visitor — and every Paystack reviewer loading /pricing — download a
+// charting library they will never render is pure waste.
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
 function PublicRoute({ children }) {
   const { currentUser } = useAuth();
@@ -120,7 +125,9 @@ function App() {
                     path="/admin"
                     element={
                       <AdminRoute>
-                        <AdminDashboard />
+                        <Suspense fallback={<FullScreenSpinner />}>
+                          <AdminDashboard />
+                        </Suspense>
                       </AdminRoute>
                     }
                   />

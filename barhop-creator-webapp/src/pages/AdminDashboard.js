@@ -12,7 +12,8 @@ import {
   TrashIcon,
 } from '@heroicons/react/24/outline';
 import { getFirestore, collection, doc, onSnapshot } from 'firebase/firestore';
-import { getAdminRevenue } from '../firebase/adminService';
+import RevenueExpensesTab from '../components/admin/RevenueExpensesTab';
+import PredictRevenueTab from '../components/admin/PredictRevenueTab';
 import {
   createVoucherCode,
   deleteVoucherCode,
@@ -60,9 +61,6 @@ const fmtTs = (t) => {
   const d = t.toDate ? t.toDate() : new Date(t);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
 };
-
-const rand = (cents) =>
-  `R${Math.round((cents || 0) / 100).toLocaleString('en-ZA')}`;
 
 // --- Shared presentational pieces ---
 
@@ -397,107 +395,6 @@ function DirectoryTab({ venues, users }) {
           </table>
         )}
       </div>
-    </div>
-  );
-}
-
-// --- Revenue tab (Paystack, on-demand) ---
-
-function RevenueTab() {
-  const { showError } = useError();
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const result = await getAdminRevenue();
-        if (alive) setData(result);
-      } catch (error) {
-        showError('Failed to load Paystack revenue figures.');
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [showError]);
-
-  if (loading || !data) {
-    return (
-      <div className="flex items-center justify-center py-24">
-        <BrandSpinner />
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-8">
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-5">
-        <StatCard
-          label="MRR"
-          value={rand(data.mrrCents)}
-          hint="Monthly recurring (est.)"
-        />
-        <StatCard
-          label="Active Subscriptions"
-          value={fmtNum(data.activeSubscriptions)}
-        />
-        <StatCard
-          label="Revenue This Month"
-          value={rand(data.thisMonth.volumeCents)}
-          hint={`${fmtNum(data.thisMonth.count)} transactions`}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className={PANEL}>
-          <PanelTitle title="Active Subscriptions by Tier" />
-          <ul className="mt-4 flex flex-col">
-            {['starter', 'pro', 'enterprise'].map((tier) => (
-              <li
-                key={tier}
-                className="flex items-center justify-between border-b border-white/10 py-2.5 font-mono text-sm capitalize last:border-0"
-              >
-                <span className="text-white/60">{tier}</span>
-                <span className="font-bold text-white">
-                  {fmtNum(data.byTier[tier])}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <div className={`${PANEL} overflow-x-auto`}>
-          <PanelTitle title="Recent Charges" />
-          {data.recentTransactions.length === 0 ? (
-            <p className="mt-4 font-mono text-sm text-white/50">
-              No successful charges yet.
-            </p>
-          ) : (
-            <table className="mt-4 w-full text-left">
-              <tbody>
-                {data.recentTransactions.map((tx) => (
-                  <tr key={tx.reference} className={TR}>
-                    <td className={TD}>{tx.email}</td>
-                    <td className={TD_MUTED}>{fmtTs(tx.paidAt)}</td>
-                    <td className={`${TD} text-right font-bold`}>
-                      {rand(tx.amountCents)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </div>
-
-      <p className="font-mono text-xs text-white/50">
-        Paystack figures as of {fmtTs(data.generatedAt)}. Reopen this tab to
-        refresh.
-      </p>
     </div>
   );
 }
@@ -893,11 +790,18 @@ function VouchersTab() {
 
 // --- Page shell ---
 
-const TABS = ['Overview', 'Venues & Owners', 'Revenue', 'Vouchers'];
+const TABS = [
+  'Overview',
+  'Venues & Owners',
+  'Revenue & Expenses',
+  'Predict Revenue',
+  'Vouchers',
+];
 
 // Tabs that render from the page-level Firestore listeners and so must wait on
-// `ready`. Revenue and Vouchers each load their own data and show their own
-// spinner, so gating them here would stall them behind an unrelated fetch.
+// `ready`. The finance tabs and Vouchers each load their own data and show
+// their own spinner, so gating them here would stall them behind an unrelated
+// fetch.
 const LIVE_DATA_TABS = ['Overview', 'Venues & Owners'];
 
 function AdminDashboard() {
@@ -1068,7 +972,8 @@ function AdminDashboard() {
           {tab === 'Venues & Owners' && (
             <DirectoryTab venues={venues} users={users} />
           )}
-          {tab === 'Revenue' && <RevenueTab />}
+          {tab === 'Revenue & Expenses' && <RevenueExpensesTab />}
+          {tab === 'Predict Revenue' && <PredictRevenueTab />}
           {tab === 'Vouchers' && <VouchersTab />}
         </>
       )}

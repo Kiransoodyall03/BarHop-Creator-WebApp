@@ -336,5 +336,34 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // =========================================================
+    // FINANCE — expense ledger for the Revenue & Expenses tab
+    // =========================================================
+    // BarHop's own operating costs, entered by the admin in the console.
+    // These are internal company books: no venue owner and no consumer may
+    // ever read them, so both collections are admin-only in BOTH directions
+    // (unlike voucherRedemptions, these are hand-maintained, not a
+    // server-owned ledger, so admin writes are the whole point).
+    //
+    // expenseRecurring/{id}: a standing monthly cost (Firebase, Sentry,
+    // Cloudinary, Foursquare, Expo/EAS, domain...). `startMonth`/`endMonth`
+    // are 'YYYY-MM' strings bounding when it applies, so ending a
+    // subscription does not retroactively rewrite last year's net profit.
+    match /expenseRecurring/{expenseId} {
+      allow read, write: if isAdmin();
+    }
+
+    // expenseOneOff/{id}: a single dated cost (hardware, legal fees,
+    // once-off contractor work).
+    match /expenseOneOff/{expenseId} {
+      allow read, write: if isAdmin();
+    }
+
+    // financeSettings/{doc}: forecast assumptions the admin tunes in the
+    // Predict Revenue tab and wants to persist between sessions.
+    match /financeSettings/{document} {
+      allow read, write: if isAdmin();
+    }
+
   }
 }

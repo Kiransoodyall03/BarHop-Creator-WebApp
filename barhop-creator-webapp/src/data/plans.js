@@ -1,14 +1,21 @@
-// The 3-tier subscription matrix. Display strings only — the Paystack
-// plan codes and amounts live server-side in functions/index.js
-// (TIER_PLANS); tier gating logic lives in hooks/useSubscription.js.
+// The 3-tier subscription matrix. The Paystack plan CODES live server-side
+// in functions/index.js (TIER_PLANS); tier gating lives in
+// hooks/useSubscription.js.
+//
+// `price*` are display strings. `priceMonthlyCents` / `priceAnnualTotalCents`
+// are the same figures as integers, mirroring TIER_PLANS.amountCents — the
+// revenue forecast needs to do arithmetic on them, and parsing "R1,497"
+// back into a number is a bug waiting to happen. Keep all three in sync.
 export const PLANS = [
   {
     key: 'starter',
     name: 'Starter',
     tagline: 'Get your venue on the map.',
     priceMonthly: 'R497',
+    priceMonthlyCents: 49700,
     priceAnnualPerMonth: 'R414',
     priceAnnualTotal: 'R4,970',
+    priceAnnualTotalCents: 497000,
     features: [
       'Basic Venue Card (3 HD Images)',
       'Standard Swipe Injection',
@@ -22,8 +29,10 @@ export const PLANS = [
     tagline: 'Turn foot traffic into regulars.',
     highlight: true,
     priceMonthly: 'R1,497',
+    priceMonthlyCents: 149700,
     priceAnnualPerMonth: 'R1,248',
     priceAnnualTotal: 'R14,970',
+    priceAnnualTotalCents: 1497000,
     features: [
       'Premium Venue Card (7s Video)',
       'Standout Swipe Priority',
@@ -37,8 +46,10 @@ export const PLANS = [
     name: 'Enterprise',
     tagline: 'The full nightlife command center.',
     priceMonthly: 'R3,497',
+    priceMonthlyCents: 349700,
     priceAnnualPerMonth: 'R2,914',
     priceAnnualTotal: 'R34,970',
+    priceAnnualTotalCents: 3497000,
     features: [
       'Everything in Pro',
       'Staff Payout Automation',
