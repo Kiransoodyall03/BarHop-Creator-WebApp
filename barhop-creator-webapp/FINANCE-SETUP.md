@@ -15,47 +15,45 @@ redeploying is all that is needed to switch a feed on.
 AdMob has no API-key auth. A one-time OAuth2 consent produces a refresh token
 that the function then uses non-interactively.
 
-### a. Find your publisher ID
+### a. Publisher ID — ✅ already set
 
-AdMob → Settings → Account information. Format: `pub-0000000000000000`.
+`pub-6244997531055231`, derived from `androidAppId` in the mobile app's
+`app.json` and stored as `ADMOB_PUBLISHER_ID` on 2026-08-06. Not a secret — it
+already ships inside the client bundle.
 
-### b. Create OAuth credentials
+### b. Create OAuth credentials — **you**
 
-1. Google Cloud console → the **same project** as AdMob → APIs & Services.
-2. Enable the **AdMob API** (`admob.googleapis.com`).
-3. OAuth consent screen → External → add yourself as a **Test user**.
-4. Credentials → Create credentials → **OAuth client ID** → *Desktop app*.
-5. Note the client ID and client secret.
+In the Google Cloud project linked to your AdMob account:
+
+1. APIs & Services → enable the **AdMob API** (`admob.googleapis.com`).
+2. OAuth consent screen → External → add yourself as a **Test user**.
+3. Credentials → Create credentials → OAuth client ID → **Desktop app**.
+
+Desktop app is required — it is the only client type allowed to use the
+loopback redirect the helper script listens on.
 
 ### c. Get a refresh token
 
-Visit this URL in the browser signed in as the AdMob account owner, replacing
-`CLIENT_ID`:
-
-```
-https://accounts.google.com/o/oauth2/v2/auth?client_id=CLIENT_ID&redirect_uri=http://localhost&response_type=code&scope=https://www.googleapis.com/auth/admob.readonly&access_type=offline&prompt=consent
-```
-
-Approve, then copy the `code=` value out of the `localhost` URL you land on
-(the page itself will fail to load — that is expected) and exchange it:
-
 ```bash
-curl -X POST https://oauth2.googleapis.com/token \
-  -d client_id=CLIENT_ID \
-  -d client_secret=CLIENT_SECRET \
-  -d code=THE_CODE \
-  -d grant_type=authorization_code \
-  -d redirect_uri=http://localhost
+cd barhop-creator-webapp/functions/scripts
+export ADMOB_CLIENT_ID="....apps.googleusercontent.com"
+read -rs ADMOB_CLIENT_SECRET && export ADMOB_CLIENT_SECRET
+node admobAuth.js
 ```
 
-`access_type=offline` + `prompt=consent` is what makes Google return a
-`refresh_token`. Without both, you get only a one-hour access token and the
-feed dies the same afternoon.
+It prints a consent URL, catches the redirect on `localhost:8787` itself, then
+prints the refresh token and verifies it against the live AdMob API — including
+checking that the authorized account actually owns
+`pub-6244997531055231`.
+
+`access_type=offline` + `prompt=consent` are what make Google return a
+`refresh_token` at all; the script sets both. If it reports no refresh token,
+the app was already authorized — revoke at
+<https://myaccount.google.com/permissions> and re-run.
 
 ### d. Store and deploy
 
 ```bash
-firebase functions:secrets:set ADMOB_PUBLISHER_ID     # pub-...
 firebase functions:secrets:set ADMOB_CLIENT_ID
 firebase functions:secrets:set ADMOB_CLIENT_SECRET
 firebase functions:secrets:set ADMOB_REFRESH_TOKEN
@@ -64,22 +62,36 @@ firebase deploy --only functions:getAdminRevenue
 
 **Caveats the UI already states:** earnings are *estimates* that settle over
 roughly 24 hours, and they arrive in the AdMob account's own reporting
-currency — set that to ZAR or the figures will not reconcile with Paystack.
+currency — set that to ZAR in AdMob, or the figures will not reconcile with
+Paystack.
 
-> The mobile app is still on Google's **test** ad unit IDs. Until
-> `EXPO_PUBLIC_ADMOB_NATIVE_AD_UNIT` and `EXPO_PUBLIC_ADMOB_REWARDED_AD_UNIT`
-> are set to real units and a build ships, this feed will correctly report R0 —
-> see `src/ads/adsModule.ts` in BarHop-MobileApp. Never click your own live
-> ads; that is an invalid-traffic violation.
+> **Ad units are REAL** (`ca-app-pub-6244997531055231/3134170037` native,
+> `/6498699977` rewarded), so Android is genuinely earning.
+>
+> **But `iosAppId` in the mobile `app.json` is still Google's sample app**
+> (`ca-app-pub-3940256099942544~1458002511`). iOS earns nothing until that is
+> replaced with your real iOS AdMob app ID and a build ships.
+>
+> Never click your own live ads — that is an invalid-traffic violation and can
+> cost you the account.
 
 ---
 
 ## 2. RevenueCat — consumer subscriptions
 
-1. RevenueCat dashboard → Project settings → **API keys**.
-2. Create a **v2 secret key** (not the public SDK key, and not a v1 key — the
-   metrics endpoint this uses is v2 only).
-3. Copy the project ID from the same page.
+RevenueCat is already live in the mobile app (`EXPO_PUBLIC_REVENUECAT_ANDROID_KEY`
+is a real `goog_...` key). What the dashboard needs is a *different* key.
+
+1. RevenueCat dashboard → **Project settings → API keys**.
+2. Create a **Secret API key** — it starts `sk_`. This is NOT the
+   `goog_...` / `appl_...` public SDK key the app ships with: those are
+   app-scoped and cannot read project metrics. It is also not a v1 key; the
+   `metrics/overview` endpoint used here exists only on v2.
+3. Copy the **project ID** from the same page (format `proj...`, also visible
+   in the dashboard URL).
+
+The secret key can read your whole project's revenue — treat it like a
+password, and never put it in the mobile app.
 
 ```bash
 firebase functions:secrets:set REVENUECAT_API_KEY
