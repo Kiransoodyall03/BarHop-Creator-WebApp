@@ -104,6 +104,51 @@ export function formatRand(cents, compact = false) {
 }
 
 // ==============================
+//  CURRENCY
+// ==============================
+
+// The dashboard's base currency. Paystack settles in Rand, AdMob reports in
+// Rand, and BarHop Technologies (Pty) Ltd files its financials, VAT and CIPC
+// returns in Rand — so Rand is what the books have to be in for any of these
+// numbers to reconcile against a bank statement.
+export const BASE_CURRENCY = 'ZAR';
+
+/**
+ * Converts a figure into ZAR cents.
+ *
+ * Only USD is convertible, because RevenueCat is the only non-ZAR source and
+ * it reports in dollars. Anything else returns null so the caller excludes it
+ * rather than inventing a number — a silently wrong total is worse than a
+ * visibly missing one.
+ *
+ * The rate is supplied by the operator and echoed back in the result so every
+ * converted figure can be labelled with the rate that produced it. That is
+ * what makes a month's numbers reproducible later; a live FX lookup would
+ * silently restate history every time the page is opened.
+ *
+ * @param {number} amountCents Amount in the source currency's minor unit.
+ * @param {string} currency ISO code of the source currency.
+ * @param {number} usdToZar Rand per US dollar, e.g. 18.5.
+ * @return {Object|null} {cents, rate, converted} or null if unconvertible.
+ */
+export function toZarCents(amountCents, currency, usdToZar) {
+  const cents = Math.round(Number(amountCents) || 0);
+  const code = String(currency || '').toUpperCase();
+
+  if (!code || code === BASE_CURRENCY) {
+    return { cents, rate: null, converted: false };
+  }
+  if (code === 'USD' && Number(usdToZar) > 0) {
+    return {
+      cents: Math.round(cents * Number(usdToZar)),
+      rate: Number(usdToZar),
+      converted: true,
+    };
+  }
+  return null;
+}
+
+// ==============================
 //  EXPENSES
 // ==============================
 

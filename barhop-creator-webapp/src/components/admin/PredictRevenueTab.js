@@ -5,6 +5,10 @@ import {
   subscribeToOneOffExpenses,
   subscribeToRecurringExpenses,
 } from '../../firebase/expenseService';
+import {
+  DEFAULT_USD_TO_ZAR,
+  subscribeToFxSettings,
+} from '../../firebase/financeSettingsService';
 import { useError } from '../../context/ErrorContext';
 import {
   DEFAULT_ASSUMPTIONS,
@@ -14,6 +18,7 @@ import {
   formatRand,
   monthKey,
   tierMixFromCounts,
+  toZarCents,
 } from '../../lib/finance';
 import { ChartCard, CumulativeNetChart, ForecastChart } from '../ui/Charts';
 import {
@@ -167,6 +172,7 @@ function PredictRevenueTab() {
   const [loading, setLoading] = useState(true);
   const [recurring, setRecurring] = useState([]);
   const [oneOff, setOneOff] = useState([]);
+  const [fx, setFx] = useState({ usdToZar: DEFAULT_USD_TO_ZAR });
   const [assumptions, setAssumptions] = useState(DEFAULT_ASSUMPTIONS);
 
   useEffect(() => {
@@ -193,9 +199,13 @@ function PredictRevenueTab() {
     const stopOneOff = subscribeToOneOffExpenses(setOneOff, () =>
       showError('Failed to load one-off expenses.')
     );
+    const stopFx = subscribeToFxSettings(setFx, () =>
+      showError('Failed to load the exchange rate.')
+    );
     return () => {
       stopRecurring();
       stopOneOff();
+      stopFx();
     };
   }, [showError]);
 
@@ -220,12 +230,20 @@ function PredictRevenueTab() {
     [recurring]
   );
 
-  // Consumer MRR only enters the model when RevenueCat is actually reporting
-  // in Rand. Everything here is ZAR cents, so feeding it a USD figure would
-  // inflate the projection and move break-even earlier — a wrong answer to
-  // the one question this tab exists to answer.
-  const consumerCurrencyOk =
-    data?.consumer?.status === 'ok' && data.consumer.currencyMatches === true;
+  // Consumer MRR is converted into the model's ZAR base at the operator's
+  // stored rate. Without a usable rate it contributes nothing rather than
+  // being fed in raw — a USD figure treated as Rand would inflate the
+  // projection and move break-even earlier, which is a wrong answer to the
+  // one question this tab exists to answer.
+  const consumerZar =
+    data?.consumer?.status === 'ok'
+      ? toZarCents(
+          data.consumer.mrrCents || 0,
+          data.consumer.currency,
+          fx.usdToZar
+        )
+      : null;
+  const consumerCounted = consumerZar !== null;
 
   const forecast = useMemo(
     () =>
@@ -233,11 +251,18 @@ function PredictRevenueTab() {
         series,
         activeSubscriptions: data?.activeSubscriptions || 0,
         tierMix: tierMixFromCounts(data?.byTier),
-        consumerMrrCents: consumerCurrencyOk ? data.consumer.mrrCents || 0 : 0,
+        consumerMrrCents: consumerCounted ? consumerZar.cents : 0,
         recurringExpenseCents: recurringBaseCents,
         assumptions,
       }),
-    [series, data, consumerCurrencyOk, recurringBaseCents, assumptions]
+    [
+      series,
+      data,
+      consumerCounted,
+      consumerZar,
+      recurringBaseCents,
+      assumptions,
+    ]
   );
 
   // Actuals and projection share one x-axis. Nulls keep the two lines from
@@ -377,16 +402,23 @@ function PredictRevenueTab() {
             recurringBaseCents
           )}
           /month of recurring costs, and{' '}
-          {consumerCurrencyOk
-            ? `${formatRand(data.consumer.mrrCents || 0)} of consumer MRR`
+          {consumerCounted
+            ? `${formatRand(consumerZar.cents)} of consumer MRR`
             : 'no consumer MRR'}
           .
-          {data?.consumer?.status === 'ok' && !consumerCurrencyOk && (
+          {consumerCounted && consumerZar.converted && (
+            <> Converted at R{consumerZar.rate}/$.</>
+          )}
+          {data?.consumer?.status === 'ok' && !consumerCounted && (
             <>
               {' '}
-              <span className="text-brand-pink" data-testid="forecast-currency-note">
+              <span
+                className="text-brand-orange"
+                data-testid="forecast-currency-note"
+              >
                 Consumer income is excluded — RevenueCat reports in{' '}
-                {data.consumer.currency || 'a non-ZAR currency'}.
+                {data.consumer.currency || 'a non-ZAR currency'} and no
+                exchange rate is set. Set one in Revenue &amp; Expenses.
               </span>
             </>
           )}

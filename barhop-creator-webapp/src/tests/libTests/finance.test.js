@@ -13,6 +13,7 @@ import {
   recurringAppliesIn,
   summariseSeries,
   tierMixFromCounts,
+  toZarCents,
 } from '../../lib/finance.js';
 
 // The forecast drives real business decisions, so every branch of the maths
@@ -54,6 +55,49 @@ describe('formatRand', () => {
     expect(formatRand(1497000, true)).toBe('R15.0k');
     expect(formatRand(250000000, true)).toBe('R2.5m');
     expect(formatRand(45000, true)).toBe('R450');
+  });
+});
+
+describe('toZarCents', () => {
+  it('passes ZAR through untouched', () => {
+    expect(toZarCents(80000, 'ZAR', 18.5)).toEqual({
+      cents: 80000,
+      rate: null,
+      converted: false,
+    });
+  });
+
+  it('treats a missing currency as already ZAR', () => {
+    expect(toZarCents(500, null, 18.5).converted).toBe(false);
+    expect(toZarCents(500, '', 0).cents).toBe(500);
+  });
+
+  it('converts USD at the supplied rate and reports it back', () => {
+    // $800.00 at R18.50 = R14 800.00
+    expect(toZarCents(80000, 'USD', 18.5)).toEqual({
+      cents: 1480000,
+      rate: 18.5,
+      converted: true,
+    });
+  });
+
+  it('is case-insensitive about the currency code', () => {
+    expect(toZarCents(100, 'usd', 20).cents).toBe(2000);
+  });
+
+  it('returns null for USD with no usable rate, rather than guessing', () => {
+    expect(toZarCents(80000, 'USD', 0)).toBeNull();
+    expect(toZarCents(80000, 'USD', null)).toBeNull();
+    expect(toZarCents(80000, 'USD', -5)).toBeNull();
+  });
+
+  it('returns null for a currency it cannot convert', () => {
+    expect(toZarCents(80000, 'EUR', 18.5)).toBeNull();
+    expect(toZarCents(80000, 'GBP', 18.5)).toBeNull();
+  });
+
+  it('rounds to whole cents', () => {
+    expect(Number.isInteger(toZarCents(333, 'USD', 18.33).cents)).toBe(true);
   });
 });
 

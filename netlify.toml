@@ -1,0 +1,57 @@
+# Netlify production config for the BarHop Creator webapp.
+#
+# The React app is NOT at the repository root — it lives in
+# barhop-creator-webapp/ alongside the Cloud Functions source. `base` moves
+# Netlify into that directory before anything else runs, so `publish` and
+# `command` below are relative to it.
+#
+# The Firebase config this app reads comes from REACT_APP_* environment
+# variables, which Create React App inlines at BUILD time, not runtime. They
+# must be set in Netlify (Site configuration → Environment variables) or the
+# deployed bundle will ship with `undefined` for every Firebase key and fail
+# to initialise. Setting them after a build requires a REDEPLOY to take
+# effect — there is no runtime lookup to pick them up.
+
+[build]
+  base = "barhop-creator-webapp"
+  publish = "build"
+  # --legacy-peer-deps mirrors .github/workflows/ci.yml: some transitive peer
+  # ranges have not caught up with React 19 yet, and npm's default strict
+  # resolution fails the install outright.
+  command = "npm install --legacy-peer-deps && npm run build"
+
+[build.environment]
+  NODE_VERSION = "20"
+  # CRA treats warnings as errors when CI is set, which is what we want in a
+  # release build — a lint warning should not reach production silently.
+  CI = "true"
+
+# React Router owns the URL. Without this, a hard refresh or a direct link to
+# /pricing, /terms, /refunds, /legal or /privacy hits Netlify's static file
+# lookup, finds nothing, and 404s — which would fail exactly the check
+# Paystack performs on the public legal pages.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "geolocation=(), microphone=(), camera=()"
+
+# CRA fingerprints everything under /static, so those files are safe to cache
+# permanently. index.html must NOT be, or browsers keep serving an old bundle
+# that points at deleted asset hashes.
+[[headers]]
+  for = "/static/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

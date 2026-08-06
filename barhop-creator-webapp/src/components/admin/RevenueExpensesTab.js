@@ -14,11 +14,17 @@ import {
 } from '../../firebase/expenseService';
 import { useError } from '../../context/ErrorContext';
 import {
+  DEFAULT_USD_TO_ZAR,
+  saveFxRate,
+  subscribeToFxSettings,
+} from '../../firebase/financeSettingsService';
+import {
   buildFinanceSeries,
   expensesForMonth,
   formatRand,
   monthKey,
   summariseSeries,
+  toZarCents,
 } from '../../lib/finance';
 import {
   ChartCard,
@@ -267,12 +273,72 @@ function ExpenseForm({ onDone }) {
   );
 }
 
+// RevenueCat has no ZAR option, so its dollars are converted here at a rate
+// the operator owns. Stored, not fetched live, so a month's figures stay
+// reproducible — see financeSettingsService.
+function FxRateControl({ fx, currency }) {
+  const { showError } = useError();
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const rate = Number(String(draft).replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(rate) || rate <= 0) {
+      showError('Enter an exchange rate greater than zero.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveFxRate(rate);
+      setDraft('');
+    } catch (error) {
+      showError('Could not save the exchange rate.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className={WELL} data-testid="fx-rate-control">
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="min-w-[180px] flex-1">
+          <BrandLabel htmlFor="fx-rate">
+            Exchange rate (ZAR per USD)
+          </BrandLabel>
+          <BrandInput
+            id="fx-rate"
+            data-testid="fx-rate-input"
+            inputMode="decimal"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={fx.usdToZar ? String(fx.usdToZar) : '18.50'}
+          />
+        </div>
+        <BrandButton type="submit" disabled={saving} data-testid="fx-rate-save">
+          {saving ? 'Saving…' : 'Update rate'}
+        </BrandButton>
+      </div>
+      <p className="mt-3 font-mono text-xs leading-relaxed text-white/50">
+        {fx.usdToZar
+          ? `Currently R${fx.usdToZar} per $1. `
+          : 'No rate set yet. '}
+        {currency || 'USD'} figures from RevenueCat are converted at this rate
+        and labelled with it wherever they appear. It is stored rather than
+        fetched live on purpose — a live rate would restate past months every
+        time this page loads. Update it when it drifts.
+      </p>
+    </form>
+  );
+}
+
 function RevenueExpensesTab() {
   const { showError } = useError();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [recurring, setRecurring] = useState([]);
   const [oneOff, setOneOff] = useState([]);
+  const [fx, setFx] = useState({ usdToZar: DEFAULT_USD_TO_ZAR });
 
   useEffect(() => {
     let alive = true;
@@ -298,9 +364,13 @@ function RevenueExpensesTab() {
     const stopOneOff = subscribeToOneOffExpenses(setOneOff, () =>
       showError('Failed to load one-off expenses.')
     );
+    const stopFx = subscribeToFxSettings(setFx, () =>
+      showError('Failed to load the exchange rate.')
+    );
     return () => {
       stopRecurring();
       stopOneOff();
+      stopFx();
     };
   }, [showError]);
 
@@ -342,32 +412,41 @@ function RevenueExpensesTab() {
 
   const consumer = data.consumer || {};
   const revenueThisMonth = data.thisMonth.volumeCents;
-  const netThisMonth = revenueThisMonth - thisMonth.totalCents;
 
-  // Everything on this page is Rand. If RevenueCat reports in another
-  // currency, its figure is shown but kept OUT of every total — adding USD to
-  // ZAR would corrupt the margin and the forecast with no visible symptom.
-  const consumerCurrencyOk =
-    consumer.status === 'ok' && consumer.currencyMatches === true;
+  // The page's base currency is Rand. RevenueCat cannot be set to ZAR, so its
+  // dollar figures are converted at the operator's stored rate. A null result
+  // means no usable rate yet — the figure is then shown in its own currency
+  // and kept out of totals rather than guessed at.
+  const consumerZar =
+    consumer.status === 'ok'
+      ? toZarCents(consumer.mrrCents || 0, consumer.currency, fx.usdToZar)
+      : null;
+  const consumerCounted = consumerZar !== null;
+  const needsRate = consumer.status === 'ok' && !consumerCounted;
+
+  // Only a convertible figure contributes to headline totals. Note this is
+  // MRR, a run rate — it is added to the current month's revenue, but never
+  // to the historical chart, which RevenueCat has no back-series for.
+  const consumerContributionCents = consumerCounted ? consumerZar.cents : 0;
+
+  const netThisMonth =
+    revenueThisMonth + consumerContributionCents - thisMonth.totalCents;
 
   return (
     <div className="flex flex-col gap-8">
-      {consumer.status === 'ok' && !consumerCurrencyOk && (
+      {needsRate && (
         <div
-          data-testid="consumer-currency-warning"
-          className={`${WELL} border-brand-pink/50`}
+          data-testid="fx-rate-warning"
+          className={`${WELL} border-brand-orange/50`}
         >
           <p className="font-mono text-sm leading-relaxed text-white/80">
-            <span className="font-bold text-brand-pink">
-              RevenueCat is reporting in{' '}
-              {consumer.currency || 'a non-ZAR currency'}.
+            <span className="font-bold text-brand-orange">
+              RevenueCat reports in {consumer.currency || 'a non-ZAR currency'},
+              and no exchange rate is set.
             </span>{' '}
-            Consumer subscription income is displayed above but excluded from
-            every total, margin and forecast on this page — mixing it into Rand
-            figures would silently corrupt them. Fix it in RevenueCat → Project
-            settings → display currency → ZAR. We deliberately do not convert:
-            a hardcoded rate goes stale, and a live one makes past months
-            irreproducible.
+            Consumer income is shown in its own currency and excluded from
+            totals until you set a rate below — converting at a guess would
+            corrupt every total on the page without showing it.
           </p>
         </div>
       )}
@@ -395,25 +474,31 @@ function RevenueExpensesTab() {
         <StatCard
           label="Consumer MRR"
           value={
-            consumerCurrencyOk
-              ? formatRand(consumer.mrrCents || 0)
+            consumerCounted
+              ? formatRand(consumerZar.cents)
               : `${consumer.currency || '?'} ${(
                   (consumer.mrrCents || 0) / 100
                 ).toLocaleString()}`
           }
-          tone={consumerCurrencyOk ? undefined : 'negative'}
+          tone={consumer.status === 'ok' && !consumerCounted ? 'negative' : undefined}
           hint={
             consumer.status !== 'ok'
               ? 'RevenueCat not connected'
-              : consumerCurrencyOk
-                ? `${consumer.activeSubscriptions || 0} app subscribers`
-                : `Reported in ${consumer.currency} — excluded from totals`
+              : !consumerCounted
+                ? `Reported in ${consumer.currency} — set a rate to include`
+                : consumerZar.converted
+                  ? `${consumer.activeSubscriptions || 0} subscribers · at R${consumerZar.rate}/$`
+                  : `${consumer.activeSubscriptions || 0} app subscribers`
           }
         />
         <StatCard
           label="Revenue This Month"
-          value={formatRand(revenueThisMonth)}
-          hint={`${data.thisMonth.count} transactions`}
+          value={formatRand(revenueThisMonth + consumerContributionCents)}
+          hint={
+            consumerContributionCents
+              ? `${data.thisMonth.count} transactions + consumer MRR`
+              : `${data.thisMonth.count} transactions`
+          }
         />
         <StatCard
           label="Expenses This Month"
@@ -492,6 +577,18 @@ function RevenueExpensesTab() {
           )}
         </ChartCard>
       </div>
+
+      {consumer.status === 'ok' && (
+        <div className={PANEL}>
+          <PanelTitle
+            title="Currency"
+            subtitle="Paystack and AdMob report in Rand. RevenueCat cannot be set to ZAR, so its figures are converted here."
+          />
+          <div className="mt-5">
+            <FxRateControl fx={fx} currency={consumer.currency} />
+          </div>
+        </div>
+      )}
 
       <div className={PANEL}>
         <PanelTitle

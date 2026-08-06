@@ -8,6 +8,10 @@ import {
   subscribeToOneOffExpenses,
   subscribeToRecurringExpenses,
 } from '../../firebase/expenseService.js';
+import {
+  saveFxRate,
+  subscribeToFxSettings,
+} from '../../firebase/financeSettingsService.js';
 import { useError } from '../../context/ErrorContext.js';
 
 // Recharts measures its container, and jsdom reports every element as 0x0 —
@@ -43,6 +47,11 @@ jest.mock('../../firebase/expenseService', () => ({
   endRecurringExpense: jest.fn(),
   subscribeToRecurringExpenses: jest.fn(),
   subscribeToOneOffExpenses: jest.fn(),
+}));
+jest.mock('../../firebase/financeSettingsService', () => ({
+  DEFAULT_USD_TO_ZAR: 0,
+  saveFxRate: jest.fn(),
+  subscribeToFxSettings: jest.fn(),
 }));
 
 const REVENUE = {
@@ -95,7 +104,19 @@ beforeEach(() => {
     onNext([]);
     return jest.fn();
   });
+  // Default: no rate set, so USD consumer income stays out of totals.
+  subscribeToFxSettings.mockImplementation((onNext) => {
+    onNext({ usdToZar: 0 });
+    return jest.fn();
+  });
 });
+
+/** Makes the FX listener report a set USD→ZAR rate. */
+const withFxRate = (rate) =>
+  subscribeToFxSettings.mockImplementation((onNext) => {
+    onNext({ usdToZar: rate });
+    return jest.fn();
+  });
 
 describe('Revenue & Expenses tab', () => {
   it('shows every revenue stream and the net position', async () => {
@@ -107,9 +128,11 @@ describe('Revenue & Expenses tab', () => {
     expect(screen.getByText('Consumer MRR')).toBeInTheDocument();
     expect(screen.getByText('R800')).toBeInTheDocument();
     expect(screen.getByText('42 app subscribers')).toBeInTheDocument();
-    // R5,000 revenue this month less R400 of recurring cost.
+    // R5 000 Paystack + R800 consumer MRR = R5 800 in, less R400 of
+    // recurring cost = R5 400 net.
+    expect(screen.getByText('R5 800')).toBeInTheDocument();
     expect(screen.getByText('Net This Month')).toBeInTheDocument();
-    expect(screen.getByText('R4 600')).toBeInTheDocument();
+    expect(screen.getByText('R5 400')).toBeInTheDocument();
   });
 
   it('reports each data source so a silent zero is never mistaken for no income', async () => {
@@ -193,36 +216,78 @@ describe('Revenue & Expenses tab', () => {
     expect(addRecurringExpense).not.toHaveBeenCalled();
   });
 
-  it('quarantines consumer income when RevenueCat reports a non-ZAR currency', async () => {
-    getAdminRevenue.mockResolvedValue({
-      ...REVENUE,
-      consumer: {
-        status: 'ok',
-        mrrCents: 80000,
-        activeSubscriptions: 42,
-        currency: 'USD',
-        currencyMatches: false,
-      },
-    });
+  const USD_CONSUMER = {
+    status: 'ok',
+    mrrCents: 80000, // $800.00
+    activeSubscriptions: 42,
+    currency: 'USD',
+    currencyMatches: false,
+  };
+
+  it('keeps USD consumer income out of totals while no rate is set', async () => {
+    getAdminRevenue.mockResolvedValue({ ...REVENUE, consumer: USD_CONSUMER });
     render(<RevenueExpensesTab />);
 
-    expect(
-      await screen.findByTestId('consumer-currency-warning')
-    ).toHaveTextContent('RevenueCat is reporting in USD');
-    // Shown in its own currency, never rendered as Rand.
+    expect(await screen.findByTestId('fx-rate-warning')).toHaveTextContent(
+      'no exchange rate is set'
+    );
+    // Shown in its own currency, never mislabelled as Rand.
     expect(screen.getByText('USD 800')).toBeInTheDocument();
-    expect(
-      screen.getByText(/excluded from totals/)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/set a rate to include/)).toBeInTheDocument();
+    // Revenue this month stays at the Paystack figure alone.
+    expect(screen.getByText('R5 000')).toBeInTheDocument();
   });
 
-  it('shows no currency warning when RevenueCat reports ZAR', async () => {
+  it('converts USD consumer income once a rate is set, and labels the rate', async () => {
+    getAdminRevenue.mockResolvedValue({ ...REVENUE, consumer: USD_CONSUMER });
+    withFxRate(18.5);
+    render(<RevenueExpensesTab />);
+
+    // $800 x 18.5 = R14 800
+    expect(await screen.findByText('R14 800')).toBeInTheDocument();
+    expect(screen.getByText(/at R18.5\/\$/)).toBeInTheDocument();
+    expect(screen.queryByTestId('fx-rate-warning')).not.toBeInTheDocument();
+    // R5 000 Paystack + R14 800 consumer = R19 800 revenue this month.
+    expect(screen.getByText('R19 800')).toBeInTheDocument();
+  });
+
+  it('saves a rate the operator types', async () => {
+    getAdminRevenue.mockResolvedValue({ ...REVENUE, consumer: USD_CONSUMER });
+    saveFxRate.mockResolvedValue();
+    render(<RevenueExpensesTab />);
+
+    await screen.findByTestId('fx-rate-control');
+    fireEvent.change(screen.getByTestId('fx-rate-input'), {
+      target: { value: 'R 19.25' },
+    });
+    fireEvent.click(screen.getByTestId('fx-rate-save'));
+
+    await waitFor(() => expect(saveFxRate).toHaveBeenCalledWith(19.25));
+  });
+
+  it('refuses a nonsensical rate', async () => {
+    getAdminRevenue.mockResolvedValue({ ...REVENUE, consumer: USD_CONSUMER });
+    render(<RevenueExpensesTab />);
+
+    await screen.findByTestId('fx-rate-control');
+    fireEvent.change(screen.getByTestId('fx-rate-input'), {
+      target: { value: '0' },
+    });
+    fireEvent.click(screen.getByTestId('fx-rate-save'));
+
+    await waitFor(() =>
+      expect(mockShowError).toHaveBeenCalledWith(
+        'Enter an exchange rate greater than zero.'
+      )
+    );
+    expect(saveFxRate).not.toHaveBeenCalled();
+  });
+
+  it('needs no rate when RevenueCat already reports ZAR', async () => {
     render(<RevenueExpensesTab />);
 
     await screen.findByText('Consumer MRR');
-    expect(
-      screen.queryByTestId('consumer-currency-warning')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId('fx-rate-warning')).not.toBeInTheDocument();
     expect(screen.getByText('R800')).toBeInTheDocument();
   });
 
@@ -313,12 +378,12 @@ describe('Predict Revenue tab', () => {
     );
   });
 
-  it('keeps non-ZAR consumer MRR out of the projection', async () => {
+  it('keeps unconvertible consumer MRR out of the projection', async () => {
     getAdminRevenue.mockResolvedValue({
       ...REVENUE,
       consumer: {
         status: 'ok',
-        mrrCents: 5000000, // R50k of "MRR" that is really USD
+        mrrCents: 5000000, // $50k that must not be read as R50k
         activeSubscriptions: 900,
         currency: 'USD',
         currencyMatches: false,
@@ -330,6 +395,28 @@ describe('Predict Revenue tab', () => {
       await screen.findByTestId('forecast-currency-note')
     ).toHaveTextContent('RevenueCat reports in USD');
     expect(screen.getByText(/no consumer MRR/)).toBeInTheDocument();
+  });
+
+  it('feeds converted consumer MRR into the projection once a rate exists', async () => {
+    getAdminRevenue.mockResolvedValue({
+      ...REVENUE,
+      consumer: {
+        status: 'ok',
+        mrrCents: 80000, // $800
+        activeSubscriptions: 42,
+        currency: 'USD',
+        currencyMatches: false,
+      },
+    });
+    withFxRate(18.5);
+    render(<PredictRevenueTab />);
+
+    // $800 x 18.5 = R14 800 folded into the model's starting position.
+    expect(await screen.findByText(/R14 800 of consumer MRR/)).toBeInTheDocument();
+    expect(screen.getByText(/Converted at R18.5\/\$/)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('forecast-currency-note')
+    ).not.toBeInTheDocument();
   });
 
   it('reports the trend fit honestly on a short history', async () => {
