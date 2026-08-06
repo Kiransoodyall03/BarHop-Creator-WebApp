@@ -64,18 +64,31 @@ const PLATFORM_FEE_PERCENT = 5;
 // plans. Amounts are in ZAR cents; Paystack requires an amount on
 // initialize even though the plan's own amount overrides it.
 // Annual plans price 10 months for 12 ("2 months free").
+//
+// ⚠️  These are LIVE-MODE plan codes (created 2026-08-06 via
+// scripts/createLivePlans.js). Paystack plan codes are scoped to a mode:
+// these do NOT resolve under a test key, and the previous test-mode codes
+// do not resolve under a live one. If you ever point PAYSTACK_SECRET_KEY
+// back at sk_test_, this block has to go back to the test codes too, or
+// every checkout fails with "plan not found" while the pricing page
+// carries on looking perfectly healthy.
+//
+// The superseded test codes, for reference:
+//   starter    PLN_eumlxpc74xnlxtb / PLN_hiyzfesa3aqomwm
+//   pro        PLN_f1l5n9fcm5mtxjd / PLN_o8lbkmqx0qjmmpf
+//   enterprise PLN_l4uxhbneb1hexu3 / PLN_v582c5klvrmb91n
 const TIER_PLANS = {
   starter: {
-    monthly: {planCode: "PLN_eumlxpc74xnlxtb", amountCents: 49700},
-    annual: {planCode: "PLN_hiyzfesa3aqomwm", amountCents: 497000},
+    monthly: {planCode: "PLN_hqbpgmnlzfctvod", amountCents: 49700},
+    annual: {planCode: "PLN_zkapaw0spssmwyi", amountCents: 497000},
   },
   pro: {
-    monthly: {planCode: "PLN_f1l5n9fcm5mtxjd", amountCents: 149700},
-    annual: {planCode: "PLN_o8lbkmqx0qjmmpf", amountCents: 1497000},
+    monthly: {planCode: "PLN_l9d1x74vfljwihs", amountCents: 149700},
+    annual: {planCode: "PLN_3vi7820owo8wnti", amountCents: 1497000},
   },
   enterprise: {
-    monthly: {planCode: "PLN_l4uxhbneb1hexu3", amountCents: 349700},
-    annual: {planCode: "PLN_v582c5klvrmb91n", amountCents: 3497000},
+    monthly: {planCode: "PLN_wr8p66krrtcufmn", amountCents: 349700},
+    annual: {planCode: "PLN_f6dq33gmm6f88qy", amountCents: 3497000},
   },
 };
 
