@@ -344,8 +344,34 @@ function RevenueExpensesTab() {
   const revenueThisMonth = data.thisMonth.volumeCents;
   const netThisMonth = revenueThisMonth - thisMonth.totalCents;
 
+  // Everything on this page is Rand. If RevenueCat reports in another
+  // currency, its figure is shown but kept OUT of every total — adding USD to
+  // ZAR would corrupt the margin and the forecast with no visible symptom.
+  const consumerCurrencyOk =
+    consumer.status === 'ok' && consumer.currencyMatches === true;
+
   return (
     <div className="flex flex-col gap-8">
+      {consumer.status === 'ok' && !consumerCurrencyOk && (
+        <div
+          data-testid="consumer-currency-warning"
+          className={`${WELL} border-brand-pink/50`}
+        >
+          <p className="font-mono text-sm leading-relaxed text-white/80">
+            <span className="font-bold text-brand-pink">
+              RevenueCat is reporting in{' '}
+              {consumer.currency || 'a non-ZAR currency'}.
+            </span>{' '}
+            Consumer subscription income is displayed above but excluded from
+            every total, margin and forecast on this page — mixing it into Rand
+            figures would silently corrupt them. Fix it in RevenueCat → Project
+            settings → display currency → ZAR. We deliberately do not convert:
+            a hardcoded rate goes stale, and a live one makes past months
+            irreproducible.
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <SourceBadge name="Paystack" status={data.sources?.paystack} />
         <SourceBadge
@@ -368,11 +394,20 @@ function RevenueExpensesTab() {
         />
         <StatCard
           label="Consumer MRR"
-          value={formatRand(consumer.mrrCents || 0)}
+          value={
+            consumerCurrencyOk
+              ? formatRand(consumer.mrrCents || 0)
+              : `${consumer.currency || '?'} ${(
+                  (consumer.mrrCents || 0) / 100
+                ).toLocaleString()}`
+          }
+          tone={consumerCurrencyOk ? undefined : 'negative'}
           hint={
-            consumer.status === 'ok'
-              ? `${consumer.activeSubscriptions || 0} app subscribers`
-              : 'RevenueCat not connected'
+            consumer.status !== 'ok'
+              ? 'RevenueCat not connected'
+              : consumerCurrencyOk
+                ? `${consumer.activeSubscriptions || 0} app subscribers`
+                : `Reported in ${consumer.currency} — excluded from totals`
           }
         />
         <StatCard

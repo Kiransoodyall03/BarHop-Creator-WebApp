@@ -62,6 +62,8 @@ const REVENUE = {
     mrrCents: 80000,
     activeSubscriptions: 42,
     trailingRevenueCents: 90000,
+    currency: 'ZAR',
+    currencyMatches: true,
   },
   ads: { status: 'ok', currency: 'ZAR', message: null },
   sources: { paystack: 'ok', admob: 'ok', revenueCat: 'ok' },
@@ -191,6 +193,39 @@ describe('Revenue & Expenses tab', () => {
     expect(addRecurringExpense).not.toHaveBeenCalled();
   });
 
+  it('quarantines consumer income when RevenueCat reports a non-ZAR currency', async () => {
+    getAdminRevenue.mockResolvedValue({
+      ...REVENUE,
+      consumer: {
+        status: 'ok',
+        mrrCents: 80000,
+        activeSubscriptions: 42,
+        currency: 'USD',
+        currencyMatches: false,
+      },
+    });
+    render(<RevenueExpensesTab />);
+
+    expect(
+      await screen.findByTestId('consumer-currency-warning')
+    ).toHaveTextContent('RevenueCat is reporting in USD');
+    // Shown in its own currency, never rendered as Rand.
+    expect(screen.getByText('USD 800')).toBeInTheDocument();
+    expect(
+      screen.getByText(/excluded from totals/)
+    ).toBeInTheDocument();
+  });
+
+  it('shows no currency warning when RevenueCat reports ZAR', async () => {
+    render(<RevenueExpensesTab />);
+
+    await screen.findByText('Consumer MRR');
+    expect(
+      screen.queryByTestId('consumer-currency-warning')
+    ).not.toBeInTheDocument();
+    expect(screen.getByText('R800')).toBeInTheDocument();
+  });
+
   it('surfaces a failed revenue load instead of rendering zeroes', async () => {
     getAdminRevenue.mockRejectedValue(new Error('paystack down'));
     render(<RevenueExpensesTab />);
@@ -276,6 +311,25 @@ describe('Predict Revenue tab', () => {
     expect(screen.getByTestId('slider-value-monthlyChurnRate')).toHaveTextContent(
       '5.0%'
     );
+  });
+
+  it('keeps non-ZAR consumer MRR out of the projection', async () => {
+    getAdminRevenue.mockResolvedValue({
+      ...REVENUE,
+      consumer: {
+        status: 'ok',
+        mrrCents: 5000000, // R50k of "MRR" that is really USD
+        activeSubscriptions: 900,
+        currency: 'USD',
+        currencyMatches: false,
+      },
+    });
+    render(<PredictRevenueTab />);
+
+    expect(
+      await screen.findByTestId('forecast-currency-note')
+    ).toHaveTextContent('RevenueCat reports in USD');
+    expect(screen.getByText(/no consumer MRR/)).toBeInTheDocument();
   });
 
   it('reports the trend fit honestly on a short history', async () => {

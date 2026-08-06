@@ -221,9 +221,18 @@ async function main() {
     "like a password and do not commit it.");
 }
 
+// Set an exit CODE rather than calling process.exit(): forcing exit while the
+// loopback server's socket is still closing trips a libuv assertion on Windows
+// ("!(handle->flags & UV_HANDLE_CLOSING)"), which looks like a crash on top of
+// whatever the real result was. Letting the loop drain avoids it.
 main()
-    .then(() => process.exit(0))
     .catch((error) => {
       console.error("\nadmobAuth failed:", error.message);
-      process.exit(1);
+      if (/client secret is invalid/i.test(error.message)) {
+        console.error(
+            "\n  The client secret is the GOCSPX-... value on your OAuth " +
+            "client in\n  Google Cloud → APIs & Services → Credentials. It " +
+            "is NOT a RevenueCat\n  key, and not the client ID.");
+      }
+      process.exitCode = 1;
     });

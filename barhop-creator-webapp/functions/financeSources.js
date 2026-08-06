@@ -315,6 +315,7 @@ async function fetchRevenueCatOverview(apiKey, projectId) {
     activeSubscriptions: 0,
     trailingRevenueCents: 0,
     currency: null,
+    currencyMatches: false,
   };
 
   if (!apiKey || !projectId) {
@@ -337,10 +338,19 @@ async function fetchRevenueCatOverview(apiKey, projectId) {
       const metric = body.metrics.find((m) => m.id === id);
       return metric && typeof metric.value === "number" ? metric.value : 0;
     };
-    const currencyOf = (id) => {
-      const metric = body.metrics.find((m) => m.id === id);
-      return (metric && metric.unit) || null;
-    };
+
+    // RevenueCat reports in the project's DISPLAY currency, which is not
+    // necessarily ZAR — the response carries it at the top level (the
+    // per-metric `unit` is only a symbol like "$", too ambiguous to trust).
+    //
+    // Everything else in this dashboard is Rand. Silently adding USD MRR to
+    // ZAR subscription revenue would corrupt every total, margin and forecast
+    // on the page with no visible symptom, so a mismatch is reported and the
+    // caller is expected to refuse the figure rather than convert it. We do
+    // NOT apply an exchange rate: a hardcoded one goes stale, and a live FX
+    // lookup makes historical figures irreproducible.
+    const currency = String(body.currency || "").toUpperCase() || null;
+    const currencyMatches = currency === "ZAR";
 
     return {
       status: "ok",
@@ -348,7 +358,8 @@ async function fetchRevenueCatOverview(apiKey, projectId) {
       mrrCents: Math.round(valueOf("mrr") * 100),
       activeSubscriptions: Math.round(valueOf("active_subscriptions")),
       trailingRevenueCents: Math.round(valueOf("revenue") * 100),
-      currency: currencyOf("mrr"),
+      currency,
+      currencyMatches,
     };
   } catch (error) {
     console.error("RevenueCat overview error:", error.message);

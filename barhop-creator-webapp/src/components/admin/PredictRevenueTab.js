@@ -220,17 +220,24 @@ function PredictRevenueTab() {
     [recurring]
   );
 
+  // Consumer MRR only enters the model when RevenueCat is actually reporting
+  // in Rand. Everything here is ZAR cents, so feeding it a USD figure would
+  // inflate the projection and move break-even earlier — a wrong answer to
+  // the one question this tab exists to answer.
+  const consumerCurrencyOk =
+    data?.consumer?.status === 'ok' && data.consumer.currencyMatches === true;
+
   const forecast = useMemo(
     () =>
       forecastRevenue({
         series,
         activeSubscriptions: data?.activeSubscriptions || 0,
         tierMix: tierMixFromCounts(data?.byTier),
-        consumerMrrCents: data?.consumer?.mrrCents || 0,
+        consumerMrrCents: consumerCurrencyOk ? data.consumer.mrrCents || 0 : 0,
         recurringExpenseCents: recurringBaseCents,
         assumptions,
       }),
-    [series, data, recurringBaseCents, assumptions]
+    [series, data, consumerCurrencyOk, recurringBaseCents, assumptions]
   );
 
   // Actuals and projection share one x-axis. Nulls keep the two lines from
@@ -370,7 +377,19 @@ function PredictRevenueTab() {
             recurringBaseCents
           )}
           /month of recurring costs, and{' '}
-          {formatRand(data.consumer?.mrrCents || 0)} of consumer MRR.
+          {consumerCurrencyOk
+            ? `${formatRand(data.consumer.mrrCents || 0)} of consumer MRR`
+            : 'no consumer MRR'}
+          .
+          {data?.consumer?.status === 'ok' && !consumerCurrencyOk && (
+            <>
+              {' '}
+              <span className="text-brand-pink" data-testid="forecast-currency-note">
+                Consumer income is excluded — RevenueCat reports in{' '}
+                {data.consumer.currency || 'a non-ZAR currency'}.
+              </span>
+            </>
+          )}
         </p>
       </div>
 
