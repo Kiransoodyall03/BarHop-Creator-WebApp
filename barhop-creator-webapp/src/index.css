@@ -92,4 +92,32 @@
   .text-gradient-sunset {
     @apply bg-gradient-to-r from-[#FF4D6D] to-[#FFB84D] bg-clip-text text-transparent;
   }
+
+  /* Breathing premium card borders (see src/data/cardBorders.js — the `pulse`
+     field). Timing and depth arrive as CSS variables so a new treatment needs
+     no stylesheet change; the fallbacks keep a bare class sane. Applied to the
+     card WRAPPER, whose only paint is the frame, so the card content beneath
+     never dims with it. */
+  @keyframes card-border-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: var(--card-border-pulse-min, 0.5);
+    }
+  }
+
+  .card-border-pulse {
+    animation: card-border-pulse var(--card-border-pulse-duration, 2400ms)
+      ease-in-out infinite;
+  }
+
+  /* Motion sensitivity: a permanently breathing frame is exactly the kind of
+     ambient movement prefers-reduced-motion exists to stop. */
+  @media (prefers-reduced-motion: reduce) {
+    .card-border-pulse {
+      animation: none;
+    }
+  }
 }

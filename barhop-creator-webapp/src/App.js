@@ -8,6 +8,7 @@ import {
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorProvider } from './context/ErrorContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { BorderCatalogProvider } from './context/BorderCatalogContext';
 import {
   VerificationProvider,
   useVerification,
@@ -91,66 +92,71 @@ function App() {
         <ErrorProvider>
           <AuthProvider>
             <VerificationProvider>
-              <Router>
-                <Routes>
-                  {/* Public Routes.
+              {/* Live border catalog. Inside AuthProvider because the catalog
+                  document requires a signed-in reader; its default value is the
+                  built-in registry, so signed-out routes still render cards. */}
+              <BorderCatalogProvider>
+                <Router>
+                  <Routes>
+                    {/* Public Routes.
                       /pricing and the four legal documents are deliberately
                       unguarded: ECTA s43 requires them to be available
                       BEFORE anyone transacts, and Paystack's onboarding
                       audit browses the site signed out. */}
-                  <Route path="/" element={<Landing />} />
-                  <Route path="/pricing" element={<Pricing />} />
-                  <Route path="/privacy" element={<PrivacyPolicy />} />
-                  <Route path="/terms" element={<Terms />} />
-                  <Route path="/refunds" element={<Refunds />} />
-                  <Route path="/legal" element={<Legal />} />
-                  <Route
-                    path="/register"
-                    element={
-                      <RegisterRoute>
-                        <Register />
-                      </RegisterRoute>
-                    }
-                  />
-                  <Route
-                    path="/login"
-                    element={
-                      <PublicRoute>
-                        <Login />
-                      </PublicRoute>
-                    }
-                  />
+                    <Route path="/" element={<Landing />} />
+                    <Route path="/pricing" element={<Pricing />} />
+                    <Route path="/privacy" element={<PrivacyPolicy />} />
+                    <Route path="/terms" element={<Terms />} />
+                    <Route path="/refunds" element={<Refunds />} />
+                    <Route path="/legal" element={<Legal />} />
+                    <Route
+                      path="/register"
+                      element={
+                        <RegisterRoute>
+                          <Register />
+                        </RegisterRoute>
+                      }
+                    />
+                    <Route
+                      path="/login"
+                      element={
+                        <PublicRoute>
+                          <Login />
+                        </PublicRoute>
+                      }
+                    />
 
-                  <Route
-                    path="/admin"
-                    element={
-                      <AdminRoute>
-                        <Suspense fallback={<FullScreenSpinner />}>
-                          <AdminDashboard />
-                        </Suspense>
-                      </AdminRoute>
-                    }
-                  />
+                    <Route
+                      path="/admin"
+                      element={
+                        <AdminRoute>
+                          <Suspense fallback={<FullScreenSpinner />}>
+                            <AdminDashboard />
+                          </Suspense>
+                        </AdminRoute>
+                      }
+                    />
 
-                  {/* Wrapped Dashboard Routes */}
-                  <Route
-                    element={
-                      <PrivateRoute>
-                        <DashboardLayout />
-                      </PrivateRoute>
-                    }
-                  >
-                    {/* Every route inside here renders under the sticky TopNav. */}
-                    <Route path="/dashboard" element={<Dashboard />} />
-                    <Route path="/settings" element={<Settings />} />
-                    <Route path="/plans" element={<PricingDashboard />} />
-                    <Route path="/reservations" element={<Reservations />} />
-                    <Route path="/venue/create" element={<CreateVenue />} />
-                    <Route path="/venue/edit/:id" element={<CreateVenue />} />
-                    <Route path="/venue/preview/:id" element={<Preview />} />
-                  </Route>
-                </Routes>
-              </Router>
+                    {/* Wrapped Dashboard Routes */}
+                    <Route
+                      element={
+                        <PrivateRoute>
+                          <DashboardLayout />
+                        </PrivateRoute>
+                      }
+                    >
+                      {/* Every route inside here renders under the sticky TopNav. */}
+                      <Route path="/dashboard" element={<Dashboard />} />
+                      <Route path="/settings" element={<Settings />} />
+                      <Route path="/plans" element={<PricingDashboard />} />
+                      <Route path="/reservations" element={<Reservations />} />
+                      <Route path="/venue/create" element={<CreateVenue />} />
+                      <Route path="/venue/edit/:id" element={<CreateVenue />} />
+                      <Route path="/venue/preview/:id" element={<Preview />} />
+                    </Route>
+                  </Routes>
+                </Router>
+              </BorderCatalogProvider>
             </VerificationProvider>
           </AuthProvider>
         </ErrorProvider>

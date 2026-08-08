@@ -5,14 +5,19 @@ import {
   CameraIcon,
   MusicalNoteIcon,
 } from '@heroicons/react/24/outline';
+import {
+  cardBorderPulseProps,
+  cardBorderWrapStyle,
+} from '../data/cardBorders';
+import { useBorderCatalog } from '../context/BorderCatalogContext';
 
-// Premium (Pro+) swipe-card border treatments, keyed by
-// venue.cardBorderStyle. Default stays the plain card shell.
-// Keys are persisted in Firestore — never rename them.
-const CARD_BORDER_CLASSES = {
-  'neon-glow': 'ring-2 ring-primary shadow-glow-primary',
-  'gold-trim': 'ring-2 ring-[#FFB84D] shadow-glow-gold',
-};
+// Premium swipe-card border treatments come from src/data/cardBorders.js —
+// the registry shared (by hand-kept mirror) with the consumer app, so this
+// preview is an honest promise about what guests actually see.
+//
+// The card's outer radius in px. Must match CARD_RADIUS in the consumer app's
+// VenueCard, or the frame will not hug the same corners there.
+const CARD_RADIUS = 16;
 
 // Callers must map their venue doc through `toPreviewData` in
 // src/data/venuePreview.js — this component takes `title`, not `name`.
@@ -31,6 +36,13 @@ function VenueCardPreview({ venueData }) {
     socialLinks,
     cardBorderStyle,
   } = venueData;
+
+  // Premium border, resolved through the LIVE catalog so art published in the
+  // Border Studio previews here without a deploy. Unknown/absent keys resolve
+  // to the plain shell.
+  const { resolve } = useBorderCatalog();
+  const border = resolve(cardBorderStyle);
+  const pulse = cardBorderPulseProps(border);
 
   // Multi-category with legacy fallback: older venue docs only carry
   // the singular `category` field.
@@ -153,10 +165,15 @@ function VenueCardPreview({ venueData }) {
     // The `dark` class pins this subtree to dark-mode tokens: the card
     // previews the consumer app (always dark) regardless of the creator
     // app's theme. Use tokens only inside — never `dark:` variants.
+    //
+    // The border rides on this WRAPPER rather than the card: a gradient ring is
+    // drawn as padding and frame art as a border-image, and neither survives
+    // the `overflow-hidden` the media stack needs.
     <div
-      className={`dark sticky top-10 w-[min(450px,100%)] max-w-full overflow-hidden rounded-2xl bg-surface-overlay shadow-[0_12px_32px_rgba(0,0,0,0.5)] max-md:relative max-md:top-0 max-md:mx-auto ${
-        CARD_BORDER_CLASSES[cardBorderStyle] || ''
-      }`}
+      data-testid="venue-card-preview"
+      data-border-style={border.key}
+      className={`dark sticky top-10 w-[min(450px,100%)] max-w-full overflow-hidden bg-surface-overlay shadow-[0_12px_32px_rgba(0,0,0,0.5)] max-md:relative max-md:top-0 max-md:mx-auto ${pulse.className}`}
+      style={{ ...cardBorderWrapStyle(border, CARD_RADIUS), ...pulse.style }}
     >
       <div className="relative h-[clamp(500px,80vh,720px)] w-full bg-black max-md:h-[clamp(400px,70vh,600px)]">
         <div className="absolute inset-x-3 top-3 z-10 flex gap-1.5">

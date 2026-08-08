@@ -14,6 +14,7 @@ import {
 import { getFirestore, collection, doc, onSnapshot } from 'firebase/firestore';
 import RevenueExpensesTab from '../components/admin/RevenueExpensesTab';
 import PredictRevenueTab from '../components/admin/PredictRevenueTab';
+import BorderStudioTab from '../components/admin/BorderStudioTab';
 import {
   createVoucherCode,
   deleteVoucherCode,
@@ -796,6 +797,7 @@ const TABS = [
   'Revenue & Expenses',
   'Predict Revenue',
   'Vouchers',
+  'Border Studio',
 ];
 
 // Tabs that render from the page-level Firestore listeners and so must wait on
@@ -975,6 +977,7 @@ function AdminDashboard() {
           {tab === 'Revenue & Expenses' && <RevenueExpensesTab />}
           {tab === 'Predict Revenue' && <PredictRevenueTab />}
           {tab === 'Vouchers' && <VouchersTab />}
+          {tab === 'Border Studio' && <BorderStudioTab />}
         </>
       )}
     </PageShell>

@@ -32,7 +32,13 @@ import {
   brandButton,
 } from '../components/ui/Brand';
 import { useError } from '../context/ErrorContext';
-import { useSubscription } from '../hooks/useSubscription';
+import {
+  hasTierAccess,
+  TIER_LABELS,
+  useSubscription,
+} from '../hooks/useSubscription';
+import { cardBorderSwatchStyle, selectableCardBorders } from '../data/cardBorders';
+import { useBorderCatalog } from '../context/BorderCatalogContext';
 
 const stepTitleClass =
   'font-display text-2xl font-bold tracking-tight text-white sm:text-3xl';
@@ -129,6 +135,7 @@ function CreateVenue() {
   // have none → trial → premium styling stays locked).
   const { activeVenue } = useOutletContext() || {};
   const {
+    tier,
     customBorders,
     offers: offersUnlocked,
     videoUploads,
@@ -416,6 +423,7 @@ function CreateVenue() {
               venueData={venueData}
               updateVenueData={updateVenueData}
               customBorders={customBorders}
+              tier={tier}
               offersUnlocked={offersUnlocked}
             />
           )}
@@ -1137,53 +1145,56 @@ function OffersEditor({ offers, onChange }) {
   );
 }
 
-const BORDER_STYLES = [
-  {
-    key: 'default',
-    name: 'Default',
-    description: 'Clean dark card',
-    swatchClass: 'border-white/30',
-  },
-  {
-    key: 'neon-glow',
-    name: 'Neon Glow',
-    description: 'Coral ring & glow',
-    swatchClass: 'border-brand-pink shadow-[0_0_18px_rgba(231,59,90,0.55)]',
-  },
-  {
-    key: 'gold-trim',
-    name: 'Gold Trim',
-    description: 'Gold ring & glow',
-    swatchClass: 'border-brand-orange shadow-[0_0_18px_rgba(243,113,16,0.55)]',
-  },
-];
-
-function BorderStyleGrid({ venueData, updateVenueData }) {
+// The catalogue lives in src/data/cardBorders.js — adding a treatment there
+// (and to its mirror in the consumer app) puts it in this grid automatically.
+function BorderStyleGrid({ venueData, updateVenueData, tier }) {
+  // Live catalog, so a border published in the admin Border Studio appears
+  // here immediately — that is the whole point of the catalog.
+  const { borders } = useBorderCatalog();
   return (
     <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
-      {BORDER_STYLES.map((style) => (
-        <button
-          key={style.key}
-          type="button"
-          data-testid={`border-style-${style.key}`}
-          className={`flex flex-col items-center gap-2 rounded-lg border px-4 py-4 transition ${
-            venueData.cardBorderStyle === style.key
-              ? 'border-brand-orange bg-white/[0.08]'
-              : 'border-white/15 bg-white/[0.04] hover:border-white/35'
-          }`}
-          onClick={() => updateVenueData('cardBorderStyle', style.key)}
-        >
-          <span
-            className={`h-10 w-16 rounded-lg border-2 bg-black/40 ${style.swatchClass}`}
-          />
-          <span className="font-mono text-sm font-bold text-white">
-            {style.name}
-          </span>
-          <span className="font-mono text-xs text-white/55">
-            {style.description}
-          </span>
-        </button>
-      ))}
+      {selectableCardBorders(borders, 'card').map((style) => {
+        // Per-border gating on top of the section-level `customBorders` gate:
+        // a Pro venue sees the Pro treatments live and the Enterprise ones
+        // locked, which is the upgrade prompt doing its own work.
+        const locked = !hasTierAccess(tier, style.minTier);
+        return (
+          <button
+            key={style.key}
+            type="button"
+            data-testid={`border-style-${style.key}`}
+            disabled={locked}
+            title={
+              locked
+                ? `${TIER_LABELS[style.minTier] ?? style.minTier} plan required`
+                : undefined
+            }
+            className={`flex flex-col items-center gap-2 rounded-lg border px-4 py-4 transition ${
+              venueData.cardBorderStyle === style.key
+                ? 'border-brand-orange bg-white/[0.08]'
+                : 'border-white/15 bg-white/[0.04] hover:border-white/35'
+            } ${locked ? 'cursor-not-allowed opacity-45 hover:border-white/15' : ''}`}
+            onClick={() =>
+              !locked && updateVenueData('cardBorderStyle', style.key)
+            }
+          >
+            {/* Built from the same spec as the real card, so a new treatment
+                never needs a swatch drawn by hand. */}
+            <span
+              className="h-10 w-16 bg-black/40"
+              style={cardBorderSwatchStyle(style)}
+            />
+            <span className="font-mono text-sm font-bold text-white">
+              {style.name}
+            </span>
+            <span className="font-mono text-xs text-white/55">
+              {locked
+                ? `${TIER_LABELS[style.minTier] ?? style.minTier} only`
+                : style.description}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -1192,6 +1203,7 @@ function Step4Operations({
   venueData,
   updateVenueData,
   customBorders,
+  tier,
   offersUnlocked,
 }) {
   const handleSocialChange = (platform, value) => {
@@ -1329,6 +1341,7 @@ function Step4Operations({
           <BorderStyleGrid
             venueData={venueData}
             updateVenueData={updateVenueData}
+            tier={tier}
           />
         ) : (
           <FeatureLocked
@@ -1339,6 +1352,7 @@ function Step4Operations({
             <BorderStyleGrid
               venueData={venueData}
               updateVenueData={updateVenueData}
+              tier={tier}
             />
           </FeatureLocked>
         )}

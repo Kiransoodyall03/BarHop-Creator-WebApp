@@ -15,6 +15,14 @@ import {
 } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CLOUDINARY_CONFIG } from '../config/cloudinary';
+import { DEFAULT_BORDER_KEY, isWellFormedBorderKey } from '../data/cardBorders';
+
+// Keeps malformed values out of the document. This is a SHAPE check, not a
+// membership one — borders are published live from the Border Studio, so a key
+// this build has never heard of is normal and must survive a save. Every
+// renderer already falls back to the default for keys it cannot resolve.
+const safeBorderKey = (key) =>
+  isWellFormedBorderKey(key) ? key : DEFAULT_BORDER_KEY;
 
 const db = getFirestore();
 
@@ -118,7 +126,7 @@ export async function createVenue(venueData, ownerId) {
       ? { coverCharge: venueData.coverCharge }
       : {}),
     subscriptionTier: 'trial', // Default B2B SaaS tier
-    cardBorderStyle: venueData.cardBorderStyle || 'default',
+    cardBorderStyle: safeBorderKey(venueData.cardBorderStyle),
     published: false,
     // Ownership is verified during registration (Paystack subaccount),
     // so anyone who can reach venue creation is already verified.
@@ -153,7 +161,15 @@ export async function getVenuesByOwner(ownerId) {
 
 export const updateVenue = async (venueId, data) => {
   const venueRef = doc(db, 'venues', venueId);
-  await updateDoc(venueRef, { ...data, updatedAt: Timestamp.now() });
+  await updateDoc(venueRef, {
+    ...data,
+    // Only when the caller is actually writing the field — an update that
+    // does not touch styling must not resurrect it as 'default'.
+    ...(data.cardBorderStyle !== undefined
+      ? { cardBorderStyle: safeBorderKey(data.cardBorderStyle) }
+      : {}),
+    updatedAt: Timestamp.now(),
+  });
 };
 
 export const deleteVenue = async (venueId) => {

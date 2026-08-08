@@ -9,7 +9,7 @@
 //
 // ⚠️  A rules deploy REPLACES the entire published ruleset — there is no merge.
 // This file is the CURRENT LIVE ruleset (pulled from the console) plus the
-// DISTRICTS, users tier-pin and VOUCHERS sections; keep it the complete set
+// DISTRICTS, users tier-pin, VOUCHERS and BORDER CATALOG sections; keep it the complete set
 // before every `firebase deploy --only firestore:rules`, or whatever it omits
 // is dropped project-wide. NOTE: squad tier caps ARE now enforced here, but
 // NOT the way the mobile repo's firestore.rules.example proposes — that keys
@@ -317,6 +317,23 @@ service cloud.firestore {
     match /districtIndex/{document} {
       allow read: if request.auth != null;
       allow write: if false;
+    }
+
+    // =========================================================
+    // BORDER CATALOG — premium card & avatar frame treatments
+    // =========================================================
+    // borderCatalog/current: the live list of border treatments, authored in
+    // the admin console's Border Studio. ONE document, read by BOTH apps —
+    // this is what makes new frame art a data change instead of a release.
+    //
+    // Readable by every signed-in user because both the B2B dashboard and the
+    // consumer app need it to render a card; writable ONLY by the admin
+    // console, since an entry here changes what every venue card in the
+    // country looks like. The artwork itself lives on Cloudinary; only its URL
+    // is stored in this document.
+    match /borderCatalog/{document} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
     }
 
     // districtVenues/{districtId}: the shared per-district stub deck the app
