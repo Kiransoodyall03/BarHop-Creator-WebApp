@@ -42,9 +42,12 @@ import {
   brandButton,
 } from '../components/ui/Brand';
 
-// Foursquare's free monthly allowance for PRO endpoints. Small enough to be the
-// real constraint: the district refresh alone spends ~330/month, so this bar
-// genuinely matters rather than being decorative.
+// Foursquare's free monthly allowance for PRO endpoints. What draws on it has
+// changed: while the org holds credits the district refresh bills PREMIUM, so
+// this bar tracks owner lookups (searchFoursquarePlaces) almost alone and should
+// sit low. It fills up in one of two cases, both worth noticing — a genuine
+// surge in owner signups, or credits running dry and the refresh falling back to
+// Pro at ~341 calls/month, which would consume most of the 500 by itself.
 const FOURSQUARE_FREE_CALLS = 500;
 
 // PREMIUM calls (the district refresh, once it can request photos) have no free
@@ -104,8 +107,10 @@ const TD_MUTED = 'py-3 pr-4 font-mono text-sm text-white/55';
 
 function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
   // Only Pro-billed calls draw on the free allowance. That is every call except
-  // the Premium ones, NOT just owner lookups — while the org has no credits the
-  // district refresh runs at Pro rate too and does consume the 500.
+  // the Premium ones — so now that the org holds credits and the district
+  // refresh can request photos, refresh spend should move OUT of this bar and
+  // into the Premium figure, leaving the 500 to owner lookups. A Pro bar that
+  // still tracks the refresh means the photo request is being refused.
   const proCalls = Math.max(usage.total - usage.premium, 0);
   const usagePct = Math.min((proCalls / FOURSQUARE_FREE_CALLS) * 100, 100);
   const over = proCalls > FOURSQUARE_FREE_CALLS;

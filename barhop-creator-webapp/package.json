@@ -26,7 +26,8 @@
     "lint": "eslint src/**/*.js",
     "format": "prettier --write \"src/**/*.{js,jsx,css,json}\"",
     "test:coverage": "react-scripts test --coverage --watchAll=false",
-    "check:borders": "node scripts/validateBorderArt.js"
+    "check:borders": "node scripts/validateBorderArt.js",
+    "icons": "node scripts/generateAppIcons.js"
   },
   "eslintConfig": {
     "extends": [

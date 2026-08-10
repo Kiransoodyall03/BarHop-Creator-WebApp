@@ -131,10 +131,7 @@ export function MarketingNav({
           to="/"
           className="flex items-center pl-4 pr-3 sm:pl-5 sm:pr-4 lg:pl-8"
         >
-          <Logo
-            box="h-[20px] w-[72px] sm:h-[26px] sm:w-[94px]"
-            art="-left-[4px] -top-[27px] h-[62px] w-[93px] sm:-left-[5px] sm:-top-[35px] sm:h-[80px] sm:w-[120px]"
-          />
+          <Logo className="h-[20px] sm:h-[26px]" />
         </Link>
 
         <div className="flex-1" />
@@ -196,10 +193,7 @@ export function MarketingFooter() {
     <footer className="bg-white">
       <div className="mx-auto max-w-7xl px-5 py-10 sm:px-6 sm:py-12 lg:px-12">
         <div className="flex flex-wrap items-center justify-between gap-6">
-          <Logo
-            box="h-[28px] w-[100px] sm:h-[34px] sm:w-[123px]"
-            art="-left-[5px] -top-[38px] h-[86px] w-[129px] sm:-left-[6px] sm:-top-[46px] sm:h-[105px] sm:w-[158px]"
-          />
+          <Logo className="h-[28px] sm:h-[34px]" />
 
           <ul className="flex items-center gap-2 sm:gap-3">
             {SOCIALS.map((social) => (

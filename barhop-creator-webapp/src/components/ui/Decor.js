@@ -74,22 +74,22 @@ export function OrbitRings({ rings, className = '', hover = false }) {
 
 // --- Logo --------------------------------------------------------------------
 
-export const LOGO_SRC = '/assets/Logo.png';
+export const LOGO_SRC = '/assets/logo-wordmark.png';
 
-// Logo.png ships with a lot of transparent padding — the wordmark only
-// occupies roughly 4%–81% across and 44%–76% down the canvas, so a plain
-// `h-10 w-auto` would render the mark at ~13px. `box` is the visible crop
-// window; `art` oversizes and offsets the image inside it so the mark
-// fills that window. If the logo is ever re-exported tightly cropped,
-// this collapses to a single <img className="h-10 w-auto" />.
-export function Logo({ box, art }) {
+// This is the TIGHT crop (1160×321, 3.614:1), not the Figma export. Sizing is
+// therefore just a height — width follows from the aspect ratio.
+//
+// Do not point this at `/assets/Logo.png`: that export centres the wordmark on
+// a 1500×1000 canvas with ~68% transparent padding, so `h-6 w-auto` renders the
+// mark at ~8px. It used to be cropped back with a hand-tuned offset pair, which
+// is what `scripts/generateAppIcons.js` now removes the need for by cropping at
+// the source. Re-run `npm run icons` after replacing Logo.png.
+export function Logo({ className = 'h-6' }) {
   return (
-    <span className={`relative block shrink-0 overflow-hidden ${box}`}>
-      <img
-        src={LOGO_SRC}
-        alt="BarHop"
-        className={`absolute max-w-none ${art}`}
-      />
-    </span>
+    <img
+      src={LOGO_SRC}
+      alt="BarHop"
+      className={`block w-auto shrink-0 ${className}`}
+    />
   );
 }

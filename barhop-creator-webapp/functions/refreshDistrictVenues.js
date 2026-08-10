@@ -2,12 +2,12 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // refreshDistrictVenues — the ONLY thing in this project that calls Foursquare.
 //
-// Scheduled once per curated district per day; the result is fanned out through
-// Firestore so every consumer-app user in a district reads ONE shared document
-// instead of calling Foursquare themselves. Spend scales with DISTRICT COUNT,
-// never user count — 11 districts × 30 days ≈ 330 calls/month whether 10 or
-// 100 000 people swipe. That property is the whole point of the cache, and it
-// is what keeps this inside a 500-call free tier at all.
+// Scheduled once per curated district every OTHER day; the result is fanned out
+// through Firestore so every consumer-app user in a district reads ONE shared
+// document instead of calling Foursquare themselves. Spend scales with DISTRICT
+// COUNT × CADENCE, never user count — 22 districts × ~16 runs ≈ 350 calls/month
+// whether 10 or 100 000 people swipe. That property is the whole point of the
+// cache, and it is what keeps a 22-district registry affordable at all.
 //
 // Deploy SCOPED — both this repo and the consumer-app repo deploy functions to
 // the same Firebase project, and an unscoped `--only functions` DELETES every
@@ -21,35 +21,51 @@
 //   Credits:    $10 per 10 000 credits. Premium has no free allowance and is
 //               billed from credits.
 //
-// ⚠️  THE FREE TIER IS THE BINDING CONSTRAINT, not the money. 11 districts × 30
-// days = ~330 calls/month, which is ~66% of the 500 free Pro calls before a
-// single owner venue lookup (searchFoursquarePlaces, also Pro) is counted. So:
+// ⚠️  THE BUDGET IS DISTRICT COUNT × CADENCE — but establish WHICH POOL PAYS
+// before reasoning about headroom, because the answer changed and it inverts the
+// arithmetic. Getting this backwards is the trap this block exists to prevent.
 //
-//   * ~16 districts is the ceiling on the free tier (16 × 30 = 480).
-//   * Beyond that, cost is trivial — at $10/10 000 credits the whole refresh is
-//     cents per month — but it stops being free, which is a decision to take
-//     deliberately rather than discover on a bill.
-//   * The admin console's usage tile tracks Pro-billed calls against the 500
-//     and shows Premium separately, because they draw on different pools.
+// As of 2026-08-10 the org holds ~20 000 credits, so this function's calls
+// request `photos`, bill PREMIUM FROM CREDITS, and draw ZERO of the 500 free Pro
+// calls. The free tier is therefore NOT the binding constraint on the refresh.
+// It constrains owner lookups (searchFoursquarePlaces), which are still Pro.
+//
+// Current spend, 22 active districts on the every-other-day cron:
+//
+//     15.5 runs/month average → ~341 calls/month, 352 in a 31-day month
+//
+// Halving the cadence from daily remains right, but for a DIFFERENT reason than
+// free-tier headroom: it halves credit burn, and costs nothing in data quality
+// because venue EXISTENCE — the only thing this function reads — changes over
+// weeks, not days. The Pro-tier sums below apply only on the fallback path:
+//
+//   * If credits run dry, searchDistrict degrades to Pro and the old arithmetic
+//     returns — 22 daily = 660/month, 32% over 500; daily fits only at ≤16
+//     districts; every-other-day fits at ≤31 (31 × 16 = 496).
+//
+// ⚠️  RUNWAY IS UNQUANTIFIED AND THE RANGE IS DECISION-CHANGING. Credits per
+// Premium call is not stated in anything this repo can read, so 20 000 credits
+// buys somewhere between one month and five years:
+//
+//     credits/call     1      5     10     25     50
+//     runway         59mo   12mo  5.9mo  2.3mo  1.2mo    (at 341 calls/month)
+//
+// Establish the real figure from the FIRST RUN: compare the admin console's
+// Premium count against the credit balance on the Foursquare dashboard. If it
+// lands at the right-hand end of that table, this is weeks away, not solved.
 //
 // Requesting `photos` inline via `fields` makes each call PREMIUM. Note what
-// this does and does not change: it stays ONE call per district per day, so the
+// this does and does not change: it stays ONE call per district per RUN, so the
 // call COUNT is unchanged — only the rate and the pool it bills from. What you
-// must never do is a SEPARATE Place Photos call per venue: that is ~330 × 50
-// venues of calls instead of 330, and it is the approach behind the scary
+// must never do is a SEPARATE Place Photos call per venue: that is ~350 × 50
+// venues of calls instead of ~350, and it is the approach behind the scary
 // "~$560/month" figure this header used to quote.
 //
 // Also never request other premium fields (tips/hours/rating). The rate is the
 // same once photos are in, but each extra field is more payload on every card.
 //
-// ⚠️  As of 2026-07-29 this org has NO credits, so a `fields` list containing
-// `photos` comes back 429 "no API credits remaining". searchDistrict falls back
-// to a Pro call without photos rather than failing — the deck keeps working and
-// cards show their 🍸 placeholder. Buy credits at
-// foursquare.com/developers/orgs and photos start appearing on the next run,
-// with no code change and no redeploy. One caveat when you do: the refresh
-// then bills Premium from credits and STOPS consuming the 500 free Pro calls,
-// which actually frees that allowance up for owner lookups.
+// searchDistrict's 429 fallback stays regardless: it is what keeps the deck
+// alive if credits run dry, degrading to placeholders rather than an empty deck.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const {onSchedule} = require("firebase-functions/v2/scheduler");
@@ -91,7 +107,13 @@ const NIGHTLIFE_CATEGORY_IDS = [
 
 // Hard ceiling on calls per run: a district registry that grows by accident
 // must not silently escalate the bill — skip the tail and log loudly.
-const MAX_DISTRICTS_PER_RUN = 40;
+//
+// 31, not an arbitrary round number: 31 × 16 runs = 496 calls/month, the largest
+// registry that still fits the 500 free Pro tier on the credits-exhausted
+// fallback path. That makes the guard enforce the ceiling the seed script
+// documents, instead of permitting 40 (640/month) while the docs claim 31.
+// Tied to the CADENCE — go back to daily and the equivalent figure is 16.
+const MAX_DISTRICTS_PER_RUN = 31;
 
 // Keep each snapshot comfortably inside Firestore's 1 MiB document limit.
 const MAX_VENUES_PER_DISTRICT = 60;
@@ -125,16 +147,45 @@ const PLACE_FIELDS_NO_PHOTOS = PLACE_FIELDS
 // driver. 800px covers a full-bleed card on a 3x phone.
 const PHOTO_SIZE = "800x800";
 
-// > the 24h refresh cadence, so a single skipped run doesn't expire the cache.
-const SNAPSHOT_TTL_HOURS = 36;
+// ⚠️  NOTHING ENFORCES THIS. It is advisory metadata, not a mechanism.
+//
+// Verified in the sibling consumer repo (BarHop-MobileApp) 2026-08-10:
+// `fetchSnapshot` (src/services/districtService.ts) goes L1 → L2 → getDoc and
+// never reads `expiresAt`. The app's ONLY staleness bound is its own
+// `L2_TTL_MS` (6h), keyed on when the CLIENT stored the doc, not on this field.
+// The mobile file says as much in its own comment. So changing this number has
+// no runtime effect on either side today.
+//
+// It is kept, and sized coherently, so the field does not lie about intent: at a
+// 48h cadence the worst gap between runs is 48h, and 108h clears two full cycles
+// plus 12h. A value below the run gap would advertise the snapshot as expired
+// for part of every normal cycle, which would mislead the first consumer that
+// ever does honour it.
+//
+// ⚠️  THE REAL RISK RUNS THE OTHER WAY, and no value here addresses it. Because
+// nothing checks expiry, a dead refresh job (revoked key, exhausted credits,
+// deleted by an unscoped deploy) leaves the deck serving the last snapshot
+// INDEFINITELY, with no signal to users or to us. That is consistent with this
+// file's "a stale snapshot beats no snapshot" stance, but it is a deliberate
+// trade, not protection. Detecting it needs monitoring on `fetchedAt`, which
+// does not exist yet.
+const SNAPSHOT_TTL_HOURS = 108;
 
 exports.refreshDistrictVenues = onSchedule(
     {
-      // Daily, not hourly. Venue EXISTENCE changes over weeks, and every
+      // Every OTHER day at 04:00 — unix-cron, not "every 48 hours", on purpose.
+      // The App Engine form drifts relative to the previous run's completion and
+      // would eventually refresh during peak swiping hours; pinning 04:00 keeps
+      // the writes in the quietest window. `*/2` on day-of-month means the 31st
+      // is followed by the 1st, so one gap per long month is 24h rather than 48h
+      // — an early refresh, never a late one, so the TTL is unaffected.
+      //
+      // Not hourly, and not daily. Venue EXISTENCE changes over weeks, and every
       // fast-moving field (hours/ratings/photos) is premium and deliberately
-      // not fetched — a faster cadence would multiply cost while changing
-      // nothing. onSchedule auto-creates the Cloud Scheduler job on deploy.
-      schedule: "every day 04:00",
+      // not fetched — a faster cadence multiplies cost while changing nothing.
+      // See the budget note in the header before changing this.
+      // onSchedule auto-creates the Cloud Scheduler job on deploy.
+      schedule: "0 4 */2 * *",
       timeZone: "Africa/Johannesburg",
       secrets: [FOURSQUARE_API_KEY],
       retryCount: 1,

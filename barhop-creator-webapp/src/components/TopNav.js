@@ -69,10 +69,7 @@ function TopNav({ activeVenue }) {
           className="flex items-center pl-4 pr-3 sm:pl-6"
           aria-label="BarHop dashboard"
         >
-          <Logo
-            box="h-[24px] w-[86px]"
-            art="-left-[4px] -top-[33px] h-[74px] w-[111px]"
-          />
+          <Logo className="h-[24px]" />
         </Link>
 
         {/* Six links plus the Log Out button don't fit below ~1280px. */}
