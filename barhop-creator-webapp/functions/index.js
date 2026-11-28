@@ -48,6 +48,9 @@ exports.revenueCatWebhook = require("./revenueCatWebhook").revenueCatWebhook;
 // match independently — see the header of onSquadMatch.js.
 //   firebase deploy --only functions:onSquadMatch
 exports.onSquadMatch = require("./onSquadMatch").onSquadMatch;
+// Night Engine: popularity scores the app reads (venuePopularity/current).
+exports.publishVenuePopularity =
+    require("./publishVenuePopularity").publishVenuePopularity;
 
 // ==============================
 //  SHARED CONFIG

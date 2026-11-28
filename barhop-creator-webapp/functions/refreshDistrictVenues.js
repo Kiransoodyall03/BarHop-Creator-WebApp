@@ -61,15 +61,16 @@
 // venues of calls instead of ~350, and it is the approach behind the scary
 // "~$560/month" figure this header used to quote.
 //
-// Also never request other premium fields (tips/hours/rating). The rate is the
-// same once photos are in, but each extra field is more payload on every card.
+// Other premium fields (hours/rating/popularity/price) are requested only when
+// the FSQ_ENRICH_* gate allows it, and only on the Premium photos call. The rate
+// is the same once photos are in, but each extra field is more payload.
 //
 // searchDistrict's 429 fallback stays regardless: it is what keeps the deck
 // alive if credits run dry, degrading to placeholders rather than an empty deck.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const {onSchedule} = require("firebase-functions/v2/scheduler");
-const {defineSecret} = require("firebase-functions/params");
+const {defineBoolean, defineSecret, defineString} = require("firebase-functions/params");
 const {logger} = require("firebase-functions/v2");
 const admin = require("firebase-admin");
 const {recordFoursquareUsage} = require("./foursquareUsage");
@@ -77,6 +78,18 @@ const {recordFoursquareUsage} = require("./foursquareUsage");
 // Same secret name the owner-side Foursquare proxy uses — one key, one
 // namespace, so owner venues and stubs carry matching fsq_place_ids.
 const FOURSQUARE_API_KEY = defineSecret("FOURSQUARE_API_KEY");
+
+// Night Engine enrichment switches (hours, rating, popularity, price). OFF by
+// default; requested only when ALL hold: FSQ_ENRICH_STUBS=true;
+// FSQ_ENRICH_VERIFIED_FOR equals PLACES_API_VERSION (someone checked on the
+// billing dashboard that naming these fields leaves the per-call price
+// unchanged — a version bump switches enrichment off until rechecked); and
+// FSQ_ENRICH_CANARY (comma-separated district ids) is empty or names the
+// district. Set them in functions/.env and redeploy. Enrichment rides only on
+// a Premium (photos) call; the 429 fallback drops it along with photos.
+const FSQ_ENRICH_STUBS = defineBoolean("FSQ_ENRICH_STUBS", {default: false});
+const FSQ_ENRICH_VERIFIED_FOR = defineString("FSQ_ENRICH_VERIFIED_FOR", {default: ""});
+const FSQ_ENRICH_CANARY = defineString("FSQ_ENRICH_CANARY", {default: ""});
 
 const PLACES_SEARCH_URL = "https://places-api.foursquare.com/places/search";
 const PLACES_API_VERSION = "2025-06-17";
@@ -141,6 +154,10 @@ const PLACE_FIELDS_NO_PHOTOS = PLACE_FIELDS
     .filter((f) => f !== "photos")
     .join(",");
 
+// Premium fields the Night Engine enrichment adds — only when enrichmentGate()
+// allows it, and never on the no-photos Pro fallback.
+const ENRICH_FIELDS = ["hours", "rating", "popularity", "price"].join(",");
+
 // Foursquare photo URLs assemble as `${prefix}${size}${suffix}`. Bounded rather
 // than `original`: South African mobile data is among the most expensive on the
 // continent, and a swipe deck pulling 2000px originals is a real uninstall
@@ -181,8 +198,9 @@ exports.refreshDistrictVenues = onSchedule(
       // — an early refresh, never a late one, so the TTL is unaffected.
       //
       // Not hourly, and not daily. Venue EXISTENCE changes over weeks, and every
-      // fast-moving field (hours/ratings/photos) is premium and deliberately
-      // not fetched — a faster cadence multiplies cost while changing nothing.
+      // fast-moving field (hours/rating/popularity/price) is premium and is
+      // requested only when the FSQ_ENRICH_* gate allows it, on the Premium
+      // photos call — a faster cadence multiplies cost while changing nothing.
       // See the budget note in the header before changing this.
       // onSchedule auto-creates the Cloud Scheduler job on deploy.
       schedule: "0 4 */2 * *",
@@ -261,12 +279,14 @@ async function runDistrictRefresh(db, apiKey) {
   // for photos for the rest of the run. Without this the fallback would double
   // every district's call count (11 → 22) to learn the same thing 11 times.
   let photosAvailable = true;
+  const enrichFor = enrichmentGate();
 
   // Sequential on purpose: a handful of districts a day needs no
   // concurrency, and serial calls stay well clear of Foursquare's limits.
   for (const district of batch) {
     try {
-      const result = await searchDistrict(district, apiKey, photosAvailable);
+      const result = await searchDistrict(
+          district, apiKey, photosAvailable, enrichFor(district.id));
       billedCalls += result.billed;
       refusedCalls += result.refused;
       if (result.photosIncluded) premiumCalls += result.billed;
@@ -358,6 +378,29 @@ async function runDistrictRefresh(db, apiKey) {
 exports.runDistrictRefresh = runDistrictRefresh;
 
 /**
+ * Whether a district gets the enrichment fields this run. Reads the params
+ * once per run; see the FSQ_ENRICH_* note above for the three conditions.
+ *
+ * @return {function(string): boolean} Predicate on district id.
+ */
+function enrichmentGate() {
+  const stubsOn = FSQ_ENRICH_STUBS.value() === true;
+  const on = stubsOn &&
+      FSQ_ENRICH_VERIFIED_FOR.value().trim() === PLACES_API_VERSION;
+  const canary = FSQ_ENRICH_CANARY.value()
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean);
+  if (stubsOn && !on) {
+    logger.warn(
+        "refreshDistrictVenues: FSQ_ENRICH_STUBS is on but " +
+        `FSQ_ENRICH_VERIFIED_FOR is not ${PLACES_API_VERSION}; enrichment stays off`);
+  }
+  return (districtId) =>
+    on && (canary.length === 0 || canary.includes(districtId));
+}
+
+/**
  * Runs one Place Search for a district, requesting a photo per venue.
  *
  * Premium rate when photos are requested (see header). Falls back to a Pro call
@@ -368,11 +411,13 @@ exports.runDistrictRefresh = runDistrictRefresh;
  * @param {boolean} [wantPhotos] False to skip the Premium attempt entirely —
  *   the caller sets this once one district has proven there are no credits, so
  *   the rest of the run doesn't pay a wasted call each to learn the same thing.
+ * @param {boolean} [enrich] True to also request ENRICH_FIELDS. Honoured only
+ *   on the Premium (photos) request; the no-photos Pro request never has them.
  * @return {Promise<{venues: Array<Object>, billed: number, refused: number,
  *   photosIncluded: boolean}>} Stubs found, billed request count (always 1),
  *   whether a Premium attempt was refused, and whether the answer had photos.
  */
-async function searchDistrict(district, apiKey, wantPhotos = true) {
+async function searchDistrict(district, apiKey, wantPhotos = true, enrich = false) {
   const call = async (fields) => {
     const params = new URLSearchParams({
       ll: `${district.center.latitude},${district.center.longitude}`,
@@ -395,7 +440,9 @@ async function searchDistrict(district, apiKey, wantPhotos = true) {
 
   let refused = 0;
   let photosIncluded = wantPhotos;
-  let response = await call(wantPhotos ? PLACE_FIELDS : PLACE_FIELDS_NO_PHOTOS);
+  let response = await call(wantPhotos ?
+    (enrich ? `${PLACE_FIELDS},${ENRICH_FIELDS}` : PLACE_FIELDS) :
+    PLACE_FIELDS_NO_PHOTOS);
 
   // GRACEFUL DEGRADATION, and the reason this function still works on an
   // account with no Foursquare credits. `photos` is a PREMIUM field and Premium
@@ -412,8 +459,10 @@ async function searchDistrict(district, apiKey, wantPhotos = true) {
         "enable photos; no redeploy needed.");
     photosIncluded = false;
     refused = 1;
+    // ENRICH_FIELDS are Premium too, so they are dropped with photos.
     response = await call(PLACE_FIELDS_NO_PHOTOS);
   }
+  const enrichIncluded = enrich && photosIncluded;
 
   if (!response.ok) {
     throw new Error(`Foursquare ${response.status}: ${await response.text()}`);
@@ -421,7 +470,7 @@ async function searchDistrict(district, apiKey, wantPhotos = true) {
 
   const body = await response.json();
   const venues = (body.results ?? [])
-      .map(toStubVenue)
+      .map((place) => toStubVenue(place, enrichIncluded))
       .filter((v) => v !== null)
       .slice(0, MAX_VENUES_PER_DISTRICT);
 
@@ -465,9 +514,10 @@ function firstPhotoUrl(photos) {
  * different-namespace ID that could never match an owner venue, so a place
  * missing fsq_place_id is dropped rather than mis-keyed.
  * @param {Object} place One Foursquare Place Search result.
+ * @param {boolean} [enrich] True when the request named ENRICH_FIELDS.
  * @return {?Object} StubVenue, or null when it lacks an id or coordinates.
  */
-function toStubVenue(place) {
+function toStubVenue(place, enrich = false) {
   const placeId = place.fsq_place_id;
   const latitude = place.latitude ?? place.geocodes?.main?.latitude;
   const longitude = place.longitude ?? place.geocodes?.main?.longitude;
@@ -512,7 +562,97 @@ function toStubVenue(place) {
     ...(photoUrl ? {photoUrl} : {}),
     latitude,
     longitude,
+    // Omitted (never false) when no marker matches: absent means "unknown".
+    // Categories are a default field, so this runs with or without enrichment.
+    ...(isLgbtqVenue(place.categories) ? {lgbtqFriendly: true} : {}),
+    ...(enrich ? enrichmentFields(place) : {}),
   };
+}
+
+/**
+ * The Night Engine enrichment fields for one place. Every field is OMITTED
+ * when Foursquare's value is missing or out of range — Firestore must never
+ * receive undefined, and the app treats absence as "unknown".
+ *
+ * @param {Object} place One Foursquare Place Search result.
+ * @return {Object} Subset of {hours, rating, ratingSource, fsqPopularity,
+ *   priceTier}.
+ */
+function enrichmentFields(place) {
+  const fields = {};
+  const hours = toOperatingHours(place.hours);
+  if (hours) fields.hours = hours;
+  if (typeof place.rating === "number" && place.rating >= 0 && place.rating <= 10) {
+    fields.rating = Math.round(place.rating * 5) / 10; // 0–10 → 0–5, one decimal
+    fields.ratingSource = "foursquare";
+  }
+  if (typeof place.popularity === "number" && place.popularity >= 0 && place.popularity <= 1) {
+    fields.fsqPopularity = place.popularity;
+  }
+  if (Number.isInteger(place.price) && place.price >= 1 && place.price <= 4) {
+    fields.priceTier = place.price;
+  }
+  return fields;
+}
+
+// Foursquare `hours.regular[].day`: 1 = Monday … 7 = Sunday.
+const FSQ_DAYS = [null, "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/**
+ * Foursquare hours → the app's OperatingHours (src/types.ts). Days missing
+ * from `regular` are closed.
+ *
+ * @param {Object} hours Foursquare place.hours.
+ * @return {?Object} Week keyed by day name, or null with no usable window.
+ */
+function toOperatingHours(hours) {
+  const regular = hours?.regular;
+  if (!Array.isArray(regular) || regular.length === 0) return null;
+
+  const week = {};
+  for (const name of FSQ_DAYS.slice(1)) week[name] = {open: "", close: "", closed: true};
+  for (const slot of regular) {
+    const name = FSQ_DAYS[slot?.day];
+    const open = toClock(slot?.open);
+    const close = toClock(slot?.close);
+    if (!name || !open || !close) continue;
+    // shortcut: split windows (lunch + night) collapse to first open → last
+    // close, because the card shows one window; revisit if day-time ranking matters.
+    if (week[name].closed) week[name] = {open, close, closed: false};
+    else week[name].close = close;
+  }
+  return Object.values(week).some((day) => !day.closed) ? week : null;
+}
+
+/**
+ * Foursquare clock string to the app's format.
+ *
+ * @param {string} value "HHMM", or "+HHMM" for past midnight.
+ * @return {?string} "HH:MM", or null when malformed.
+ */
+function toClock(value) {
+  const match = /^\+?(\d{2})(\d{2})$/.exec(String(value ?? ""));
+  if (!match || Number(match[1]) > 24 || Number(match[2]) > 59) return null;
+  return `${match[1] === "24" ? "00" : match[1]}:${match[2]}`;
+}
+
+// Foursquare labels for LGBTQ+ venues. Substring matches on the raw taxonomy,
+// like ADULT_CATEGORY_MARKERS. ⚠️ Check the live category names before the
+// first run: a name nobody matches just leaves the flag off.
+const LGBTQ_CATEGORY_MARKERS = ["gay bar", "gay club", "lgbt", "queer"];
+
+/**
+ * True when any raw Foursquare label marks an LGBTQ+ venue.
+ *
+ * @param {Array<Object>} rawCategories Foursquare place.categories.
+ * @return {boolean} True when any label matches an LGBTQ+ marker.
+ */
+function isLgbtqVenue(rawCategories) {
+  return (rawCategories ?? []).some((entry) => {
+    const name = entry?.name?.trim().toLowerCase();
+    if (!name) return false;
+    return LGBTQ_CATEGORY_MARKERS.some((marker) => name.includes(marker));
+  });
 }
 
 // Foursquare labels that mean "adult entertainment". Matched as substrings
@@ -556,12 +696,16 @@ const CATEGORY_ALIASES = {
   // swallowed by it.
   "sports bar": "sports bar",
   "dive bar": "bar",
+  // LGBTQ+ venues keep their venue TYPE here; the LGBTQ+ signal travels only
+  // as lgbtqFriendly (isLgbtqVenue), never as a category.
+  "gay bar": "bar",
   "hotel bar": "bar",
   "karaoke bar": "bar",
   "nightclub": "club",
   "night club": "club",
   "discotheque": "club",
   "club": "club",
+  "gay club": "club",
   "lounge": "lounge",
   "hookah lounge": "lounge",
   "pub": "pub",
@@ -620,3 +764,6 @@ function normalizeCategories(rawCategories) {
   }
   return [...mapped].slice(0, 3);
 }
+
+// Pure helper, exported for the offline self-check (check-functions.js).
+exports._pure = {toStubVenue};
