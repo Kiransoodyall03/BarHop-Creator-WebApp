@@ -22,22 +22,19 @@
 //     record and the venue never returned to the deck.
 //   • Border Studio art (this one degraded safely to built-in borders).
 //
-// ── RULES DEPLOY B (Night Engine, step 2 of 2) ─────────────────────────────
-// This is rules deploy A (firestore.rules) with ONE change: squads.
-//   • squad chat push: members may write their own memberPushTokens key
-//     (write-locked in deploy A, where squad reads are open).
-//   • squad READS become members-only (get and list). activeSquadsQuery
-//     (members array-contains uid) still passes; the legacy PIN query
-//     (where pin == / isActive ==) is denied, so 1.2.0 can no longer join.
-//   • a NON-member may only add THEMSELVES to an ACTIVE squad, touching only
-//     members, their own memberNames/memberPhotos keys and deckDistrictIds
-//     (add-only), within the member cap.
-// DEPLOY ONLY AFTER: the PIN back-fill (scripts/admin/backfillSquadPins.js)
-// has rerun, and old builds are near 0% in Play Console. Then drop the
-// squads (pin, isActive) index from firestore.indexes.json and the legacy
-// PIN query from squadService. Copy every OTHER change made to
-// firestore.rules into this file before deploying it: a deploy replaces the
-// whole ruleset.
+// ── LIVE RULESET (deployed 2026-11-28) ──────────────────────────────────────
+// ONE ruleset for the whole project: the Creator webapp and the mobile app
+// share it. This file is the source of truth; deploy it by copying it to the
+// webapp repo's firestore.rules and running
+// `firebase deploy --only firestore:rules` there. Test first:
+// `node scripts/admin/check-rules.js` against the emulator.
+//   • squad READS are members-only (get and list); joining goes through
+//     squadPins. A NON-member may only add THEMSELVES to an ACTIVE squad,
+//     touching members, their own memberNames/memberPhotos keys and
+//     deckDistrictIds (add-only), within the member cap.
+//   • squad chat: squads/{id}/messages, members only, append-only; Pro extras
+//     (GIFs, bubbles, non-starter stickers) need a Pro sender. Members may
+//     write their own memberPushTokens key for chat push.
 // ─────────────────────────────────────────────────────────────────────────────
 
 rules_version = '2';
