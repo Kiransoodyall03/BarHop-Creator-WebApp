@@ -1,16 +1,21 @@
 // forceDistrictRefresh.js — re-run the district cache refresh on demand.
 //
-// The scheduled function runs once a day at 04:00 SAST, so a CATEGORY_ALIASES
-// change does not reach users until the next morning. In the meantime every
-// cached snapshot still carries the OLD tags, which makes a newly-added filter
-// chip look broken to anyone testing. This runs the identical code path — it
-// calls runDistrictRefresh() from the function module rather than duplicating
-// any logic, so there is nothing here that can drift from production.
+// The scheduled function runs every OTHER day at 04:00 SAST, so a
+// CATEGORY_ALIASES change can be up to two days from reaching users. In the
+// meantime every cached snapshot still carries the OLD tags, which makes a
+// newly-added filter chip look broken to anyone testing. This runs the
+// identical code path — it calls runDistrictRefresh() from the function module
+// rather than duplicating any logic, so nothing here can drift from production.
+//
+// Also the fastest way to VERIFY a district after seeding: it prints the venue
+// names the refresh actually resolved, which is how a wrong centroid is caught.
 //
 // ── Cost ────────────────────────────────────────────────────────────────────
-// ONE Foursquare Pro call per active district, billed against the same
-// 500/month free allowance the daily schedule already draws on. Dry run prints
-// the projected spend and the current month's usage before you commit to it.
+// ONE Foursquare call per active district — 22 at present, so a full run is 22
+// calls. ⚠️ The dry run below prices these against the 500/month free PRO
+// allowance, which is now the wrong pool: while the org holds credits these
+// bill PREMIUM from credits and draw none of that 500. Read its "remaining
+// after" line as a fallback-path estimate, not as the live figure.
 //
 // ── Where to run it ─────────────────────────────────────────────────────────
 //    export GOOGLE_APPLICATION_CREDENTIALS="C:/Users/humai/keys/admin.json"
