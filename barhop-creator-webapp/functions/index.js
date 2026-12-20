@@ -51,6 +51,11 @@ exports.onSquadMatch = require("./onSquadMatch").onSquadMatch;
 // Night Engine: popularity scores the app reads (venuePopularity/current).
 exports.publishVenuePopularity =
     require("./publishVenuePopularity").publishVenuePopularity;
+// Pushes about friends, squads and photos (friend requests, squad joins and
+// matches, a friend's first photo of the night, like milestones).
+//   firebase deploy --only functions:pushFriendship,functions:pushSquad,
+//     functions:pushMemory,functions:pushLike
+Object.assign(exports, require("./socialPushes").triggers);
 
 // ==============================
 //  SHARED CONFIG
