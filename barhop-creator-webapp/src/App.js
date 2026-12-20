@@ -28,6 +28,7 @@ import PrivacyPolicy from './pages/PrivacyPolicy';
 import Terms from './pages/Terms';
 import Refunds from './pages/Refunds';
 import Legal from './pages/Legal';
+import DeleteAccount from './pages/DeleteAccount';
 import Pricing from './pages/Pricing';
 import DashboardLayout from './components/DashboardLayout';
 import { isAdmin } from './config/admin';
@@ -109,6 +110,7 @@ function App() {
                     <Route path="/terms" element={<Terms />} />
                     <Route path="/refunds" element={<Refunds />} />
                     <Route path="/legal" element={<Legal />} />
+                    <Route path="/delete-account" element={<DeleteAccount />} />
                     <Route
                       path="/register"
                       element={

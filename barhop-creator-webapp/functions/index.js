@@ -56,6 +56,12 @@ exports.publishVenuePopularity =
 //   firebase deploy --only functions:pushFriendship,functions:pushSquad,
 //     functions:pushMemory,functions:pushLike
 Object.assign(exports, require("./socialPushes").triggers);
+// Hides a photo once 3 people report it.
+//   firebase deploy --only functions:countReports
+exports.countReports = require("./countReports").countReports;
+// Profile > Delete account in the consumer app.
+//   firebase deploy --only functions:deleteMyAccount
+exports.deleteMyAccount = require("./deleteAccount").deleteMyAccount;
 
 // ==============================
 //  SHARED CONFIG
@@ -582,6 +588,65 @@ async function resolveOwnerRef(db, data) {
 }
 
 /**
+ * Server-only doc holding the owner's current Paystack plan code. Kept
+ * out of users/{uid} because firestore.rules lets owners write their
+ * own user doc, and this field gates whether a cancellation drops the
+ * tier. No rules block matches this collection, so clients are denied.
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {string} uid Owner uid.
+ * @return {FirebaseFirestore.DocumentReference} Billing doc ref.
+ */
+function currentPlanRef(db, uid) {
+  return db.collection("paystackBilling").doc(uid);
+}
+
+/**
+ * True when planCode is the owner's current plan, or when no current
+ * plan is recorded yet (owners who subscribed before it was tracked) or
+ * the event carries no plan code (cannot tell, keep old behaviour).
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {string} uid Owner uid.
+ * @param {?string} planCode Plan code from the event.
+ * @return {Promise<boolean>} Whether the event may change the tier.
+ */
+async function isCurrentPlan(db, uid, planCode) {
+  if (!planCode) return true;
+  const doc = await currentPlanRef(db, uid).get();
+  const current = doc.exists ? doc.data().planCode : null;
+  return !current || current === planCode;
+}
+
+/**
+ * Disables (stops renewal of) every BarHop subscription the customer
+ * still has running on a plan other than keepPlanCode. Already-disabled
+ * subscriptions are skipped, so webhook retries are no-ops.
+ * @param {string} secret Paystack secret key.
+ * @param {number} customerId Paystack customer id (numeric).
+ * @param {string} keepPlanCode Plan code of the new subscription.
+ */
+async function disableOtherSubscriptions(secret, customerId, keepPlanCode) {
+  // shortcut: first 100 subscriptions only, fine for one owner's history.
+  const body = await paystackGet(
+      secret, `/subscription?customer=${customerId}&perPage=100`);
+  for (const sub of body.data || []) {
+    const planCode = (sub.plan && sub.plan.plan_code) || sub.plan_code;
+    if (!["active", "attention"].includes(sub.status) ||
+        planCode === keepPlanCode || !tierFromPlanCode(planCode)) continue;
+    let token = sub.email_token;
+    if (!token) {
+      const detail = await paystackGet(
+          secret, `/subscription/${sub.subscription_code}`);
+      token = detail.data.email_token;
+    }
+    await paystackPost(secret, "/subscription/disable", {
+      code: sub.subscription_code,
+      token,
+    });
+    console.log(`Disabled superseded subscription ${sub.subscription_code}.`);
+  }
+}
+
+/**
  * Applies a subscription activation/renewal from a Paystack event:
  * updates the owner's user doc, then either publishes the specific
  * venue named in checkout metadata (publish-on-payment) or mirrors the
@@ -589,10 +654,16 @@ async function resolveOwnerRef(db, data) {
  * metadata, and must never flip `published` back on for a venue the
  * owner manually unpublished). Idempotent — charge.success and
  * subscription.create both fire for a single signup, in any order.
+ *
+ * A checkout charge (carries our metadata) makes its plan the owner's
+ * current plan and disables every other BarHop subscription the
+ * customer still has, so a plan change stops the old plan billing.
+ * Events for any other plan (the old plan's renewals) are ignored.
  * @param {FirebaseFirestore.Firestore} db Firestore instance.
  * @param {Object} data Paystack event data object.
+ * @param {string} secret Paystack secret key.
  */
-async function applyTierActivation(db, data) {
+async function applyTierActivation(db, data, secret) {
   const ownerRef = await resolveOwnerRef(db, data);
   const planCode = data.plan && data.plan.plan_code;
   const metadata = data.metadata || {};
@@ -605,6 +676,15 @@ async function applyTierActivation(db, data) {
   // paired charge.success completes activation instead).
   if (!ownerRef || !tier || !TIER_PLANS[tier]) return;
 
+  const isCheckout = Boolean(metadata.ownerId);
+  if (!isCheckout && !(await isCurrentPlan(db, ownerRef.id, planCode))) {
+    console.log(`Ignoring event for superseded plan ${planCode}.`);
+    return;
+  }
+  if (planCode) {
+    await currentPlanRef(db, ownerRef.id).set({planCode}, {merge: true});
+  }
+
   const update = {subscriptionTier: tier};
   if (customerCode) {
     // Remember the customer for renewals, which arrive without our
@@ -612,6 +692,12 @@ async function applyTierActivation(db, data) {
     update.paystackCustomerCode = customerCode;
   }
   await ownerRef.set(update, {merge: true});
+
+  // After the tier write, so a failed disable retries the whole
+  // (idempotent) event without leaving the stored tier stale.
+  if (isCheckout && planCode && data.customer && data.customer.id) {
+    await disableOtherSubscriptions(secret, data.customer.id, planCode);
+  }
 
   const venueId = metadata.venueId;
   if (venueId) {
@@ -667,7 +753,8 @@ exports.paystackWebhookHandler = onRequest(
       try {
         if (eventName === "charge.success" ||
             eventName === "subscription.create") {
-          await applyTierActivation(db, event.data || {});
+          await applyTierActivation(
+              db, event.data || {}, paystackSecret);
         } else if (eventName === "subscription.not_renew") {
           // Portal cancellation: the subscription stays paid up until
           // the period lapses. Paystack sends subscription.disable when
@@ -675,8 +762,10 @@ exports.paystackWebhookHandler = onRequest(
         } else if (eventName === "subscription.disable") {
           const data = event.data || {};
           const ownerRef = await resolveOwnerRef(db, data);
+          const planCode = data.plan && data.plan.plan_code;
 
-          if (ownerRef) {
+          // A plan the owner already replaced ending must not drop them.
+          if (ownerRef && await isCurrentPlan(db, ownerRef.id, planCode)) {
             await ownerRef.set(
                 {subscriptionTier: "trial"}, {merge: true});
 

@@ -81,7 +81,7 @@ function PrivacyPolicy() {
         <List>
           <Item term="Consumers">
             people who use the BarHop mobile app to discover venues, match with
-            friends and make bookings.
+            friends and plan nights out.
           </Item>
           <Item term="Venue businesses">
             bars, clubs, restaurants and promoters who subscribe to BarHop
@@ -95,35 +95,112 @@ function PrivacyPolicy() {
       </Section>
 
       <Section id="consumer-data" title="2. Information We Collect — Consumers">
+        <p>This section covers the BarHop mobile app.</p>
         <List>
           <Item term="Account data">
-            name, email address, phone number, and password when you create an
-            account.
+            your email address and name, and your password if you sign up with
+            email (stored by Google Firebase Authentication, not readable by
+            us). You can also sign in with Google instead.
           </Item>
-          <Item term="Profile data">
-            optional details such as a profile photo, date of birth, and
-            preferences.
+          <Item term="Date of birth">
+            used to confirm you are 18 or older. You cannot use the app if you
+            are under 18.
           </Item>
-          <Item term="Discovery activity">
-            the venues you swipe on, match with, save or skip. We use this to
-            rank what we show you next.
+          <Item term="Profile photo">
+            optional. Any signed-in BarHop user can see it, the same way they
+            can see your name.
           </Item>
-          <Item term="Squad and group data">
-            the friends you group with for a night out, and group matches formed
-            between you.
+          <Item term="Swipes and likes">
+            the venues you like or pass on, plus how you use each card (for
+            example how long you look at it, or whether you open its details).
+            We use this to learn your taste and rank what we show you next.
+            This is automated profiling; it only affects which venues you see.
+            You can clear your taste data and stop learning in the app.
           </Item>
-          <Item term="Bookings and reservations">
-            venues, tables, events, and party details you reserve or interact
-            with.
+          <Item term="LGBTQ+ venue interest">
+            the app can infer from your swipes that you are interested in
+            LGBTQ+ venues. POPIA treats this as special personal information
+            (sexual life). It stays on your phone unless you explicitly agree
+            to sync it to your account. You can withdraw that consent and
+            delete it at any time in the app. It is never sent to our crash
+            reporting, logs or swipe records.
           </Item>
-          <Item term="Payment information">
-            processed securely by our third-party payment provider. We do not
-            store full card numbers on our servers.
+          <Item term="Location">
+            see “Location” below.
+          </Item>
+          <Item term="Visits and Wrapped">
+            the venues you visit on a night out, with the night and your
+            arrival and leaving times. Visits are recorded when you check in,
+            or automatically if you turn on automatic nights (see below). We
+            never store your raw coordinates in a visit. Our servers use your
+            visits to build monthly and annual “Wrapped” recaps. Your recaps
+            are private to you unless you choose to share a card.
+          </Item>
+          <Item term="Photos (memories)">
+            photos you take in the app at a venue. You choose who sees each
+            one: public, friends, squad, or only you. A public photo shows your
+            name, profile photo, the venue and the night to any signed-in user.
+            Other users can like or report photos. Photos reported by several
+            users are hidden and reviewed by us. You can delete your photos.
+          </Item>
+          <Item term="Friends">
+            your friend code, friend requests and accepted friends. If you turn
+            on friend sharing, your accepted friends can see the venues you
+            liked. It is off unless you turn it on.
+          </Item>
+          <Item term="Squads">
+            the squads you create or join. Squad members can see each other’s
+            names, profile photos, live location (see below), liked venues and
+            chat messages. Members’ push tokens are stored on the squad so the
+            app can notify the squad of new messages.
+          </Item>
+          <Item term="Night links">
+            when you scan a friend’s QR code, the two of you are linked for
+            that night so you can see each other’s night photos.
+          </Item>
+          <Item term="Leaderboard">
+            if you post public photos, your name and profile photo may appear
+            on the leaderboard of top posters.
+          </Item>
+          <Item term="Notifications">
+            your Expo push token, so we can send you notifications. You can
+            turn categories on or off in Profile, or turn notifications off in
+            your phone settings.
+          </Item>
+          <Item term="Subscriptions">
+            whether you have BarHop Pro and when it renews or ends. Payments are
+            handled by Google Play. We never see your card details.
+          </Item>
+          <Item term="Identity verification (when available)">
+            if you choose to verify your identity, your ID document and a
+            liveness check (a short face scan) are processed by our operator
+            Didit. BarHop keeps only a yes/no result and when you were
+            verified. We do not keep your ID images or face scan.
           </Item>
           <Item term="Communications">
             messages, feedback, and support requests you send us.
           </Item>
         </List>
+        <Callout title="Location">
+          <p>
+            <strong>While the app is open.</strong> With your permission, the
+            app uses your precise location while the Map, Itinerary or Profile
+            screen is open. It saves your latest location on your profile and,
+            if you are in an active squad, shares it live with your squad
+            members. This stops when you leave those screens or close the app.
+          </p>
+          <p>
+            <strong>Automatic nights (optional, background).</strong> Only if
+            you turn on automatic nights and allow location “all the time”, your
+            phone watches for when you arrive at listed venues, even when the
+            app is closed. After about 15 minutes at a venue, it records a visit
+            (the venue, the night and the times, never your coordinates). LGBTQ+
+            and adult venues are never recorded automatically. You can turn
+            automatic nights off at any time in the app or in your phone
+            settings.
+          </p>
+          <p>Check-ins are always manual.</p>
+        </Callout>
       </Section>
 
       <Section
@@ -196,9 +273,18 @@ function PrivacyPolicy() {
             dashboard.
           </Item>
           <Item term="Location data">
-            with your permission, approximate or precise location to help
-            consumers discover nearby venues. You can disable this at any time
-            in your device settings.
+            with your permission, as described under “Location” in section 2.
+            You can disable this at any time in your device settings.
+          </Item>
+          <Item term="Advertising ID">
+            if you use the free version of the app, Google AdMob uses your
+            device’s advertising ID to show ads. You can reset or delete it in
+            your phone’s settings.
+          </Item>
+          <Item term="Crash reports">
+            when the app crashes, a report with device and app details goes to
+            Sentry. We have turned off Sentry’s default collection of personal
+            information.
           </Item>
           <Item term="Log data">
             IP address, access times, and diagnostic information.
@@ -214,6 +300,15 @@ function PrivacyPolicy() {
             run the discovery and matching algorithm that decides which venues a
             consumer sees;
           </Item>
+          <Item>
+            run social features: squads, live squad location, chat, friends,
+            night links, photos and the leaderboard;
+          </Item>
+          <Item>
+            record visits and build your monthly and annual Wrapped recaps;
+          </Item>
+          <Item>send the push notifications you have left turned on;</Item>
+          <Item>show ads in the free version of the app;</Item>
           <Item>
             process bookings, reservations, deposits and subscription payments,
             and send related confirmations and invoices;
@@ -252,8 +347,15 @@ function PrivacyPolicy() {
         </p>
         <List>
           <Item term="Consent">
-            location access, marketing communications, and optional profile
+            location access (including background location for automatic
+            nights), push notifications, friend sharing, marketing
+            communications, identity verification, and optional profile
             details. You may withdraw consent at any time.
+          </Item>
+          <Item term="Explicit consent (special personal information)">
+            syncing your inferred LGBTQ+ venue interest, under section 27 of
+            POPIA. Without your consent it never leaves your phone. You can
+            withdraw consent and delete it in the app at any time.
           </Item>
           <Item term="Performance of a contract">
             operating your account, processing bookings, and billing your
@@ -282,6 +384,17 @@ function PrivacyPolicy() {
             as an independent responsible party for that information and is
             contractually required to use it only to serve that guest.
           </Item>
+          <Item term="Other BarHop users">
+            only as section 2 describes and as your settings allow: your name
+            and profile photo; your public photos; your live location, likes
+            and chat messages with your squad; your likes with friends if you
+            turn on friend sharing; and your night photos with people you link
+            with by QR code. A Wrapped card is shared only if you share it.
+          </Item>
+          <Item term="Anonymous venue popularity">
+            we show banded, anonymous popularity scores for venues. These are
+            built from counts that cannot identify you.
+          </Item>
           <Item term="Service providers">
             trusted operators who process data on our behalf under
             confidentiality obligations — see section 8.
@@ -305,8 +418,30 @@ function PrivacyPolicy() {
         </p>
         <List>
           <Item term="Google Cloud Platform / Firebase">
-            application hosting, database, authentication, file storage and
-            serverless functions.
+            application hosting, database (Firestore), authentication (Firebase
+            Auth, including Google sign-in), file storage for photos (Storage)
+            and server functions (Cloud Functions). Some of this processing
+            happens outside South Africa.
+          </Item>
+          <Item term="Google AdMob">
+            ads in the free version of the mobile app, using your device’s
+            advertising ID.
+          </Item>
+          <Item term="Google Play Billing">
+            payment for consumer subscriptions. Google handles your card
+            details; we never see them.
+          </Item>
+          <Item term="Expo">
+            delivery of push notifications to your phone, using your push
+            token.
+          </Item>
+          <Item term="Sentry">
+            crash and error reports, with default personal-information
+            collection turned off.
+          </Item>
+          <Item term="Didit (when available)">
+            identity verification, if you choose to verify. Didit checks your ID
+            and a liveness scan and tells us only whether you passed.
           </Item>
           <Item term="Paystack Payments South Africa">
             payment processing, card tokenisation, subscription billing,
@@ -322,7 +457,8 @@ function PrivacyPolicy() {
             them consumer personal information.
           </Item>
           <Item term="RevenueCat">
-            management of consumer in-app subscription entitlements.
+            management of consumer in-app subscription entitlements. It
+            receives your purchase status, not your card details.
           </Item>
         </List>
       </Section>
@@ -334,8 +470,8 @@ function PrivacyPolicy() {
         </p>
         <List>
           <Item term="Account data">
-            for as long as your account is active, and 30 days after you close
-            it, to allow for accidental deletion and export.
+            for as long as your account is active. Section 12 explains what
+            happens when you delete it.
           </Item>
           <Item term="FICA verification records">
             five years after the business relationship ends, as the Financial
@@ -345,9 +481,32 @@ function PrivacyPolicy() {
             five years, as required by the Tax Administration Act and the
             Companies Act.
           </Item>
-          <Item term="Consumer discovery activity">
-            retained in identifiable form for 12 months, then aggregated and
-            de-identified.
+          <Item term="Swipes">
+            venues you passed on are deleted automatically 18 months after your
+            last swipe on them. Likes, and venues you passed on three times or
+            more, are kept until you delete your account.
+          </Item>
+          <Item term="Taste profile">
+            deleted automatically 12 months after it was last updated, or
+            straight away if you delete your taste data in the app.
+          </Item>
+          <Item term="Squad “seen” lists">
+            the venues your squad has already seen are deleted after 30 days.
+          </Item>
+          <Item term="Venue popularity">
+            the hashed, anonymous data behind popularity scores is deleted 48
+            to 72 hours after the night starts.
+          </Item>
+          <Item term="Night-link QR codes">
+            expire after 10 minutes and work only once.
+          </Item>
+          <Item term="Visits, Wrapped recaps, photos, friends and profile">
+            kept until you delete them or delete your account.
+          </Item>
+          <Item term="Identity verification">
+            BarHop keeps only the yes/no result until you delete your account.
+            We ask Didit to delete your ID images and face scan once the check
+            is finished.
           </Item>
           <Item term="Support correspondence">
             three years from the date of last contact.
@@ -447,13 +606,46 @@ function PrivacyPolicy() {
           In South Africa, you may also complain to the Information Regulator,
           JD House, 27 Stiemens Street, Braamfontein, Johannesburg, 2001.
         </p>
+        <Callout title="Deleting your BarHop app account">
+          <p>
+            You can delete your account in the app (Profile → Delete account)
+            or on the web at{' '}
+            <Link to="/delete-account" className={DOC_LINK}>
+              /delete-account
+            </Link>
+            . This deletes your account and the app data described in section
+            2: your profile, profile photo, swipes and likes, taste profile,
+            visits, Wrapped recaps, photos, friends, and your place in any
+            squad.
+          </p>
+          <p>Some things may remain:</p>
+          <List>
+            <Item>
+              anonymous, aggregated venue counts that cannot identify you;
+            </Item>
+            <Item>
+              squad chat messages you sent, shown as from “Deleted user”;
+            </Item>
+            <Item>
+              copies in our provider’s backups until they are overwritten; and
+            </Item>
+            <Item>records we must keep by law (see section 9).</Item>
+          </List>
+          <p>
+            You can also stop specific processing without deleting your
+            account: turn off location, automatic nights, friend sharing or
+            notifications, delete your taste data, withdraw LGBTQ+ consent, or
+            delete individual photos.
+          </p>
+        </Callout>
       </Section>
 
       <Section id="children" title="13. Children’s Privacy">
         <p>
           The Service is intended for users who are of legal age to access
           licensed venues in their jurisdiction — 18 or older in South Africa.
-          We do not knowingly collect personal information from children. If you
+          The mobile app asks for your date of birth and blocks anyone under
+          18. We do not knowingly collect personal information from children. If you
           believe a child has provided us with personal information, please
           contact us so we can delete it.
         </p>
@@ -462,7 +654,9 @@ function PrivacyPolicy() {
       <Section id="international" title="14. International Transfers">
         <p>
           Our infrastructure runs on Google Cloud Platform, and some of our
-          operators process data on servers outside South Africa.
+          operators process data on servers outside South Africa. For app
+          users this includes Google (Firebase, AdMob and Play Billing),
+          RevenueCat, Expo, Sentry and, when available, Didit.
         </p>
         <p>
           Section 72 of POPIA permits a cross-border transfer where the

@@ -23,17 +23,19 @@ export const SUPPORT_EMAIL = 'kiransoodyall03@gmail.com';
 export const TERMS_VERSION = '2026-08-04';
 
 // Shown as "Last updated" across all four legal documents.
-export const LEGAL_LAST_UPDATED = 'August 4, 2026';
+export const LEGAL_LAST_UPDATED = 'December 20, 2026';
 
 export const PLATFORM_LEGAL = {
   providerName: 'BarHop Technologies (Pty) Ltd',
   legalStatus: 'Private Company (Pty) Ltd',
-  cipcRegistrationNumber: '2024/000000/07',
+  // shortcut: shows '(pending)' until the company is registered; put the CoR14.3 number here.
+  cipcRegistrationNumber: '(pending)',
   physicalAddress: '47 Galway Road, Parkview, Johannesburg, 2196',
   contactEmail: SUPPORT_EMAIL,
   // TODO: replace with BarHop's real support number before launch.
   phone: '+27 61 424 7839',
-  websiteUrl: 'https://barhop.netlify.app',
+  // barhop.netlify.app belongs to an unrelated business. Swap in BarHop's own domain once bought.
+  websiteUrl: 'https://barhopcreator.netlify.app',
 
   // BarHop is NOT a registered VAT vendor. SARS registration is compulsory
   // only above R1m taxable turnover in any 12 months. Until that changes,
