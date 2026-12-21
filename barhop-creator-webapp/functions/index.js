@@ -107,12 +107,15 @@ const TIER_PLANS = {
 };
 
 // Origins allowed to receive post-checkout redirects.
+// Each origin has its own sign-in, so the owner must come back to the
+// site they paid from (Netlify is the live one).
 const ALLOWED_ORIGINS = [
   "http://localhost:3000",
+  "https://barhopcreator.netlify.app",
   "https://barhop-creator-webapp-ee9a8.web.app",
   "https://barhop-creator-webapp-ee9a8.firebaseapp.com",
 ];
-const DEFAULT_APP_URL = "https://barhop-creator-webapp-ee9a8.web.app";
+const DEFAULT_APP_URL = "https://barhopcreator.netlify.app";
 
 /**
  * Resolves the app URL to redirect back to, falling back to the
