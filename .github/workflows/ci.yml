@@ -10,6 +10,14 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    # Dummy values: Firebase refuses to start without a config, and the tests never reach it.
+    env:
+      REACT_APP_API_KEY: test
+      REACT_APP_AUTH_DOMAIN: test.firebaseapp.com
+      REACT_APP_PROJECT_ID: demo-test
+      REACT_APP_STORAGE_BUCKET: demo-test.appspot.com
+      REACT_APP_MESSAGING_SENDER_ID: "1"
+      REACT_APP_APP_ID: test
     defaults:
       run:
         working-directory: barhop-creator-webapp

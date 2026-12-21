@@ -696,13 +696,24 @@ async function applyTierActivation(db, data, secret) {
   }
   await ownerRef.set(update, {merge: true});
 
-  // After the tier write, so a failed disable retries the whole
-  // (idempotent) event without leaving the stored tier stale.
+  await applyTierToVenues(db, ownerRef.id, metadata.venueId, tier);
+
+  // Last, so a Paystack fault never holds back what the owner paid for.
+  // It still fails the event, and the (idempotent) retry disables again.
   if (isCheckout && planCode && data.customer && data.customer.id) {
     await disableOtherSubscriptions(secret, data.customer.id, planCode);
   }
+}
 
-  const venueId = metadata.venueId;
+/**
+ * Publishes the venue named at checkout, or mirrors the tier to all of
+ * the owner's venues when none is named (renewals) or it is gone.
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {string} ownerId Owner uid.
+ * @param {?string} venueId Venue from the checkout metadata.
+ * @param {string} tier Tier key to apply.
+ */
+async function applyTierToVenues(db, ownerId, venueId, tier) {
   if (venueId) {
     const venueRef = db.collection("venues").doc(venueId);
     const venueDoc = await venueRef.get();
@@ -717,7 +728,7 @@ async function applyTierActivation(db, data, secret) {
   }
 
   const venuesSnapshot = await db.collection("venues")
-      .where("ownerId", "==", ownerRef.id).get();
+      .where("ownerId", "==", ownerId).get();
   const batch = db.batch();
   venuesSnapshot.forEach((doc) => {
     batch.update(doc.ref, {subscriptionTier: tier});
