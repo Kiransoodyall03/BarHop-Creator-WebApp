@@ -183,6 +183,26 @@ describe('Billing - self-serve billing portal', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('lets a venue pay again for its own plan after a failed payment', async () => {
+    const ownPlan = () =>
+      screen.queryAllByRole('button', { name: /current plan/i });
+    const { unmount } = render(<Billing />);
+    await awaitOverviewSettled();
+    expect(ownPlan()).toHaveLength(1);
+    expect(screen.queryByTestId('payment-failed-notice')).toBeNull();
+    unmount();
+
+    getBillingOverview.mockResolvedValue({
+      subscription: { ...proSubscription, status: 'attention' },
+      transactions: [],
+    });
+    render(<Billing />);
+    expect(
+      await screen.findByTestId('payment-failed-notice')
+    ).toBeInTheDocument();
+    expect(ownPlan()).toHaveLength(0);
+  });
+
   it('renders the billing history from recent transactions', async () => {
     getBillingOverview.mockResolvedValue({
       subscription: proSubscription,

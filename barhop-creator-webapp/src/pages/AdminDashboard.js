@@ -15,6 +15,7 @@ import { getFirestore, collection, doc, onSnapshot } from 'firebase/firestore';
 import RevenueExpensesTab from '../components/admin/RevenueExpensesTab';
 import PredictRevenueTab from '../components/admin/PredictRevenueTab';
 import BorderStudioTab from '../components/admin/BorderStudioTab';
+import ReportsTab from '../components/admin/ReportsTab';
 import {
   createVoucherCode,
   deleteVoucherCode,
@@ -799,6 +800,7 @@ function VouchersTab() {
 const TABS = [
   'Overview',
   'Venues & Owners',
+  'Reports',
   'Revenue & Expenses',
   'Predict Revenue',
   'Vouchers',
@@ -979,6 +981,7 @@ function AdminDashboard() {
           {tab === 'Venues & Owners' && (
             <DirectoryTab venues={venues} users={users} />
           )}
+          {tab === 'Reports' && <ReportsTab />}
           {tab === 'Revenue & Expenses' && <RevenueExpensesTab />}
           {tab === 'Predict Revenue' && <PredictRevenueTab />}
           {tab === 'Vouchers' && <VouchersTab />}

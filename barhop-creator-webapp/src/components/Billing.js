@@ -28,7 +28,7 @@ const SUBSCRIPTION_STATUS_BADGES = {
     label: 'Cancelled — active until period end',
     tone: 'warn',
   },
-  attention: { label: 'Payment issue — update your card', tone: 'danger' },
+  attention: { label: 'Payment failed', tone: 'danger' },
 };
 
 const TX_STATUS_TONES = {
@@ -327,6 +327,7 @@ function Billing() {
   });
 
   const subscription = overview && overview.subscription;
+  const paymentFailed = subscription?.status === 'attention';
 
   return (
     <div className="flex flex-col gap-8">
@@ -449,6 +450,16 @@ function Billing() {
         <h2 className="mb-2 font-display text-xl font-bold text-white">
           {hasActivePlan ? 'Change Plan' : 'Choose Your Plan'}
         </h2>
+        {paymentFailed && (
+          <p
+            data-testid="payment-failed-notice"
+            className="mb-6 font-mono text-sm text-brand-pink"
+          >
+            Your last payment failed. Choose a plan here to pay again. If it is
+            still unpaid 7 days after it failed, your plan ends and your venue
+            comes off the app. Updating your card only helps the next renewal.
+          </p>
+        )}
         {!activeVenue && (
           <p className="mb-6 font-mono text-sm text-white/60">
             <Link
@@ -463,7 +474,9 @@ function Billing() {
         )}
         <PricingMatrix
           venue={activeVenue}
-          currentTier={hasActivePlan ? currentTier : null}
+          // Paystack won't retry a failed card until the next renewal, so
+          // their own plan must stay buyable.
+          currentTier={hasActivePlan && !paymentFailed ? currentTier : null}
         />
       </section>
 

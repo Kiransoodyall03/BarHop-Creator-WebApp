@@ -42,7 +42,8 @@ const sectionHeadingClass =
 const btnPrimaryClass = marketingButton('warm', 'lg');
 const btnSecondaryClass = marketingButton('outline', 'lg');
 
-// Paystack settlement bank codes for South Africa.
+// Paystack settlement bank codes for South Africa, as listed by
+// https://api.paystack.co/bank?country=south%20africa (checked 2026-12-22).
 const SA_BANKS = [
   { code: '250655', name: 'FNB (First National Bank)' },
   { code: '051001', name: 'Standard Bank' },
@@ -50,7 +51,7 @@ const SA_BANKS = [
   { code: '198765', name: 'Nedbank' },
   { code: '632005', name: 'Absa Bank' },
   { code: '580105', name: 'Investec' },
-  { code: '430000', name: 'TymeBank' },
+  { code: '678910', name: 'TymeBank (GoTyme)' },
   { code: '679000', name: 'Discovery Bank' },
 ];
 

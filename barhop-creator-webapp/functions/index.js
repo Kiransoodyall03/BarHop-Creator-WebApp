@@ -1,5 +1,7 @@
 const {onCall, onRequest, HttpsError} =
   require("firebase-functions/v2/https");
+const {onSchedule} = require("firebase-functions/v2/scheduler");
+const {setGlobalOptions} = require("firebase-functions/v2");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
 const {recordFoursquareUsage} = require("./foursquareUsage");
@@ -8,6 +10,11 @@ const financeSources = require("./financeSources");
 if (!admin.apps.length) {
   admin.initializeApp();
 }
+
+// Caps the bill if traffic spikes or someone abuses an endpoint. Each instance
+// serves 80 requests at once. Must run before the functions below are defined,
+// and reaches each function the next time it is deployed.
+setGlobalOptions({maxInstances: 20});
 
 // ==============================
 //  DISTRICT VENUE CACHE (scheduled Foursquare refresh)
@@ -591,15 +598,15 @@ async function resolveOwnerRef(db, data) {
 }
 
 /**
- * Server-only doc holding the owner's current Paystack plan code. Kept
- * out of users/{uid} because firestore.rules lets owners write their
- * own user doc, and this field gates whether a cancellation drops the
+ * Server-only doc holding the owner's current Paystack plan code and when it
+ * was last paid. Kept out of users/{uid} because firestore.rules lets owners
+ * write their own user doc, and this gates whether a cancellation drops the
  * tier. No rules block matches this collection, so clients are denied.
  * @param {FirebaseFirestore.Firestore} db Firestore instance.
  * @param {string} uid Owner uid.
  * @return {FirebaseFirestore.DocumentReference} Billing doc ref.
  */
-function currentPlanRef(db, uid) {
+function billingRef(db, uid) {
   return db.collection("paystackBilling").doc(uid);
 }
 
@@ -607,34 +614,37 @@ function currentPlanRef(db, uid) {
  * True when planCode is the owner's current plan, or when no current
  * plan is recorded yet (owners who subscribed before it was tracked) or
  * the event carries no plan code (cannot tell, keep old behaviour).
- * @param {FirebaseFirestore.Firestore} db Firestore instance.
- * @param {string} uid Owner uid.
+ * @param {Object} billing The owner's billing doc data.
  * @param {?string} planCode Plan code from the event.
- * @return {Promise<boolean>} Whether the event may change the tier.
+ * @return {boolean} Whether the event may change the tier.
  */
-async function isCurrentPlan(db, uid, planCode) {
-  if (!planCode) return true;
-  const doc = await currentPlanRef(db, uid).get();
-  const current = doc.exists ? doc.data().planCode : null;
-  return !current || current === planCode;
+function isCurrentPlan(billing, planCode) {
+  return !planCode || !billing.planCode || billing.planCode === planCode;
 }
 
 /**
  * Disables (stops renewal of) every BarHop subscription the customer
- * still has running on a plan other than keepPlanCode. Already-disabled
+ * still has running, except the one just paid for. Already-disabled
  * subscriptions are skipped, so webhook retries are no-ops.
  * @param {string} secret Paystack secret key.
  * @param {number} customerId Paystack customer id (numeric).
  * @param {string} keepPlanCode Plan code of the new subscription.
+ * @param {number} paidAt When the new subscription was paid for (ms).
  */
-async function disableOtherSubscriptions(secret, customerId, keepPlanCode) {
+async function disableOtherSubscriptions(
+    secret, customerId, keepPlanCode, paidAt) {
   // shortcut: first 100 subscriptions only, fine for one owner's history.
   const body = await paystackGet(
       secret, `/subscription?customer=${customerId}&perPage=100`);
   for (const sub of body.data || []) {
     const planCode = (sub.plan && sub.plan.plan_code) || sub.plan_code;
     if (!["active", "attention"].includes(sub.status) ||
-        planCode === keepPlanCode || !tierFromPlanCode(planCode)) continue;
+        !tierFromPlanCode(planCode)) continue;
+    // Signing up again on the same plan (after a failed card, say) must not
+    // leave the old subscription charging too. The charge doesn't name its
+    // subscription, so only one clearly older than the payment is the old one.
+    const isOld = Date.parse(sub.createdAt) < paidAt - 60 * 60 * 1000;
+    if (planCode === keepPlanCode && !isOld) continue;
     let token = sub.email_token;
     if (!token) {
       const detail = await paystackGet(
@@ -661,7 +671,8 @@ async function disableOtherSubscriptions(secret, customerId, keepPlanCode) {
  * A checkout charge (carries our metadata) makes its plan the owner's
  * current plan and disables every other BarHop subscription the
  * customer still has, so a plan change stops the old plan billing.
- * Events for any other plan (the old plan's renewals) are ignored.
+ * Events for any other plan (the old plan's renewals) are ignored, and so
+ * is a checkout paid before the latest payment (Paystack resends for 72 h).
  * @param {FirebaseFirestore.Firestore} db Firestore instance.
  * @param {Object} data Paystack event data object.
  * @param {string} secret Paystack secret key.
@@ -680,12 +691,19 @@ async function applyTierActivation(db, data, secret) {
   if (!ownerRef || !tier || !TIER_PLANS[tier]) return;
 
   const isCheckout = Boolean(metadata.ownerId);
-  if (!isCheckout && !(await isCurrentPlan(db, ownerRef.id, planCode))) {
+  const billing = (await billingRef(db, ownerRef.id).get()).data() || {};
+  const paidAt = Date.parse(data.paid_at);
+  if (isCheckout ? paidAt < billing.paidAt :
+    !isCurrentPlan(billing, planCode)) {
     console.log(`Ignoring event for superseded plan ${planCode}.`);
     return;
   }
   if (planCode) {
-    await currentPlanRef(db, ownerRef.id).set({planCode}, {merge: true});
+    // subscription.create has no paid_at: keep the one already stored.
+    await billingRef(db, ownerRef.id).set({
+      planCode,
+      ...(paidAt ? {paidAt, unpaidSince: null} : {}),
+    }, {merge: true});
   }
 
   const update = {subscriptionTier: tier};
@@ -701,13 +719,90 @@ async function applyTierActivation(db, data, secret) {
   // Last, so a Paystack fault never holds back what the owner paid for.
   // It still fails the event, and the (idempotent) retry disables again.
   if (isCheckout && planCode && data.customer && data.customer.id) {
-    await disableOtherSubscriptions(secret, data.customer.id, planCode);
+    await disableOtherSubscriptions(
+        secret, data.customer.id, planCode, paidAt);
   }
 }
 
 /**
+ * Finds the owner losing their plan to a subscription.disable or
+ * invoice.payment_failed event, or null when the event is about a
+ * subscription they have already replaced.
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {Object} data Paystack event data object.
+ * @param {string} secret Paystack secret key.
+ * @return {Promise<?Object>} The owner's {ref, billing}.
+ */
+async function ownerLosingPlan(db, data, secret) {
+  const ref = await resolveOwnerRef(db, data);
+  if (!ref) return null;
+  const billing = (await billingRef(db, ref.id).get()).data() || {};
+  if (!isCurrentPlan(billing, data.plan && data.plan.plan_code)) return null;
+
+  // They may have signed up to the same plan again, which the plan code
+  // cannot show. An invoice nests its subscription.
+  const code = data.subscription_code ||
+    (data.subscription && data.subscription.subscription_code);
+  const customerCode = data.customer && data.customer.customer_code;
+  if (code && customerCode) {
+    const customer = await paystackGet(secret, `/customer/${customerCode}`);
+    const other = (customer.data.subscriptions || []).find((sub) =>
+      sub.status === "active" && sub.subscription_code !== code);
+    if (other) {
+      console.log(`${code} ended, ${other.subscription_code} still runs.`);
+      return null;
+    }
+  }
+  return {ref, billing};
+}
+
+/**
+ * Ends an owner's paid plan: trial tier, and their venues come off the
+ * consumer app (Terms section 5, Refunds section 2). `hiddenUnpaid` marks
+ * the ones taken down here, so a later renewal can put them back.
+ * @param {FirebaseFirestore.Firestore} db Firestore instance.
+ * @param {FirebaseFirestore.DocumentReference} ownerRef Owner's user doc.
+ */
+async function endPaidTier(db, ownerRef) {
+  await ownerRef.set({subscriptionTier: "trial"}, {merge: true});
+  const venues = await db.collection("venues")
+      .where("ownerId", "==", ownerRef.id).get();
+  const batch = db.batch();
+  venues.forEach((doc) => {
+    batch.update(doc.ref, {
+      subscriptionTier: "trial",
+      ...(doc.data().published ? {published: false, hiddenUnpaid: true} : {}),
+    });
+  });
+  await batch.commit();
+}
+
+// Days a venue keeps its plan after a failed renewal. The Terms (sections 5
+// and 15) and the Billing page promise 7: change all three together.
+const GRACE_DAYS = 7;
+
+// Ends plans whose renewal failed and was not paid within the grace period.
+// Paystack only tries the card again on the NEXT payment date, so without
+// this a failed renewal is a free month, or a free year on an annual plan.
+//   firebase deploy --only functions:endUnpaidPlans
+exports.endUnpaidPlans = onSchedule(
+    {schedule: "every day 06:00", timeZone: "Africa/Johannesburg"},
+    async () => {
+      const db = admin.firestore();
+      const unpaid = await db.collection("paystackBilling")
+          .where("unpaidSince", "<=", Date.now() - GRACE_DAYS * 86400000)
+          .get();
+      for (const doc of unpaid.docs) {
+        await endPaidTier(db, db.collection("users").doc(doc.id));
+        await doc.ref.set({unpaidSince: null}, {merge: true});
+        console.log(`Ended the unpaid plan of ${doc.id}.`);
+      }
+    });
+
+/**
  * Publishes the venue named at checkout, or mirrors the tier to all of
- * the owner's venues when none is named (renewals) or it is gone.
+ * the owner's venues when none is named (renewals) or it is gone. Venues
+ * hidden because the plan was unpaid go live again.
  * @param {FirebaseFirestore.Firestore} db Firestore instance.
  * @param {string} ownerId Owner uid.
  * @param {?string} venueId Venue from the checkout metadata.
@@ -718,7 +813,11 @@ async function applyTierToVenues(db, ownerId, venueId, tier) {
     const venueRef = db.collection("venues").doc(venueId);
     const venueDoc = await venueRef.get();
     if (venueDoc.exists) {
-      await venueRef.update({subscriptionTier: tier, published: true});
+      await venueRef.update({
+        subscriptionTier: tier,
+        published: true,
+        hiddenUnpaid: false,
+      });
       return;
     }
     // Venue deleted between checkout and webhook: fall through to the
@@ -731,7 +830,11 @@ async function applyTierToVenues(db, ownerId, venueId, tier) {
       .where("ownerId", "==", ownerId).get();
   const batch = db.batch();
   venuesSnapshot.forEach((doc) => {
-    batch.update(doc.ref, {subscriptionTier: tier});
+    batch.update(doc.ref, {
+      subscriptionTier: tier,
+      ...(doc.data().hiddenUnpaid ?
+        {published: true, hiddenUnpaid: false} : {}),
+    });
   });
   await batch.commit();
 }
@@ -739,7 +842,7 @@ async function applyTierToVenues(db, ownerId, venueId, tier) {
 // Paystack calls this endpoint (server-to-server) for account events.
 // charge.success / subscription.create activate or renew a
 // subscription tier; subscription.disable drops the owner back to the
-// trial tier.
+// trial tier; invoice.payment_failed starts the grace period.
 exports.paystackWebhookHandler = onRequest(
     {secrets: ["PAYSTACK_SECRET_KEY"], cors: false},
     async (req, res) => {
@@ -774,25 +877,18 @@ exports.paystackWebhookHandler = onRequest(
           // the period lapses. Paystack sends subscription.disable when
           // it actually ends — that is when the tier drops.
         } else if (eventName === "subscription.disable") {
+          const owner = await ownerLosingPlan(
+              db, event.data || {}, paystackSecret);
+          if (owner) await endPaidTier(db, owner.ref);
+        } else if (eventName === "invoice.payment_failed") {
           const data = event.data || {};
-          const ownerRef = await resolveOwnerRef(db, data);
-          const planCode = data.plan && data.plan.plan_code;
-
-          // A plan the owner already replaced ending must not drop them.
-          if (ownerRef && await isCurrentPlan(db, ownerRef.id, planCode)) {
-            await ownerRef.set(
-                {subscriptionTier: "trial"}, {merge: true});
-
-            // `published` is intentionally left alone here; whether a
-            // lapsed subscription auto-unpublishes the venue card is a
-            // future product decision (grace periods, dunning).
-            const venuesSnapshot = await db.collection("venues")
-                .where("ownerId", "==", ownerRef.id).get();
-            const batch = db.batch();
-            venuesSnapshot.forEach((doc) => {
-              batch.update(doc.ref, {subscriptionTier: "trial"});
-            });
-            await batch.commit();
+          const owner = await ownerLosingPlan(db, data, paystackSecret);
+          // Skip an invoice that was paid in the end, and don't restart the
+          // clock when Paystack sends the same failure twice.
+          if (owner && !owner.billing.unpaidSince &&
+              !(Date.parse(data.created_at) < owner.billing.paidAt)) {
+            await billingRef(db, owner.ref.id)
+                .set({unpaidSince: Date.now()}, {merge: true});
           }
         }
 

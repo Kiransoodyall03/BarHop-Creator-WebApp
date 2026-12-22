@@ -97,6 +97,7 @@ const pushLike = onDocumentCreated("memories/{memoryId}/likes/{uid}", async (eve
 });
 
 exports.triggers = {pushFriendship, pushSquad, pushMemory, pushLike};
+exports.pushTo = pushTo; // countReports uses it too
 
 // ── Pure parts (checked offline by scripts/admin/check-functions.js) ───────
 
