@@ -107,9 +107,7 @@ describe('Settings - Compliance & Verification Hub', () => {
 
     // Section A — ECTA S43 platform disclosures
     expect(screen.getByText('ECTA Section 43 Disclosures')).toBeInTheDocument();
-    expect(
-      screen.getByText('BarHop Technologies (Pty) Ltd')
-    ).toBeInTheDocument();
+    expect(screen.getByText('KISO (Pty) Ltd')).toBeInTheDocument();
 
     // Section B — POPIA/PAIA with the registered Information Officer
     expect(screen.getByText('Thandi Mokoena')).toBeInTheDocument();

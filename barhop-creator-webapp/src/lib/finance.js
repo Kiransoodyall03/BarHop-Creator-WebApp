@@ -108,7 +108,7 @@ export function formatRand(cents, compact = false) {
 // ==============================
 
 // The dashboard's base currency. Paystack settles in Rand, AdMob reports in
-// Rand, and BarHop Technologies (Pty) Ltd files its financials, VAT and CIPC
+// Rand, and KISO (Pty) Ltd files its financials, VAT and CIPC
 // returns in Rand — so Rand is what the books have to be in for any of these
 // numbers to reconcile against a bank statement.
 export const BASE_CURRENCY = 'ZAR';

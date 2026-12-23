@@ -2,14 +2,13 @@
 // marketing chrome and the billing UI.
 //
 // ============================================================================
-// TODO — BEFORE PAYSTACK SUBMISSION, REPLACE EVERY PLACEHOLDER BELOW.
+// TODO — BEFORE PAYSTACK SUBMISSION, REPLACE THE PLACEHOLDERS LISTED BELOW.
+// The company name, number and address match its CoR14.3 (23 December 2026).
 //
 // Paystack's onboarding audit matches these against your CIPC record under
 // FICA. A mismatched registration number or address FAILS verification, and
 // these values render publicly on /legal, /terms, /refunds and /privacy.
 //
-//   * cipcRegistrationNumber — must match the COR14.3 exactly
-//   * physicalAddress        — the registered address where summons is served
 //   * SUPPORT_EMAIL          — a barhop.co.za address, not a personal Gmail
 //   * phone                  — the real support line
 //   * informationOfficer     — registered with the Information Regulator
@@ -20,17 +19,17 @@ export const SUPPORT_EMAIL = 'kiransoodyall03@gmail.com';
 // Bumped whenever the Terms or Refund policy change materially. Stored
 // alongside every checkout consent so we can prove which version a
 // subscriber actually accepted.
-export const TERMS_VERSION = '2026-08-04';
+export const TERMS_VERSION = '2026-12-23';
 
 // Shown as "Last updated" across all four legal documents.
-export const LEGAL_LAST_UPDATED = 'December 20, 2026';
+export const LEGAL_LAST_UPDATED = 'December 23, 2026';
 
 export const PLATFORM_LEGAL = {
-  providerName: 'BarHop Technologies (Pty) Ltd',
+  // The company. BarHop is its product and keeps its own name.
+  providerName: 'KISO (Pty) Ltd',
   legalStatus: 'Private Company (Pty) Ltd',
-  // shortcut: shows '(pending)' until the company is registered; put the CoR14.3 number here.
-  cipcRegistrationNumber: '(pending)',
-  physicalAddress: '47 Galway Road, Parkview, Johannesburg, 2196',
+  cipcRegistrationNumber: '2026/019090/07',
+  physicalAddress: '47 Galway Road, Parkview, Johannesburg, 2193',
   contactEmail: SUPPORT_EMAIL,
   // TODO: replace with BarHop's real support number before launch.
   phone: '+27 61 424 7839',
