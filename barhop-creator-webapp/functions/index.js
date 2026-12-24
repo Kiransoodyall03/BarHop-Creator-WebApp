@@ -69,6 +69,9 @@ exports.countReports = require("./countReports").countReports;
 // Profile > Delete account in the consumer app.
 //   firebase deploy --only functions:deleteMyAccount
 exports.deleteMyAccount = require("./deleteAccount").deleteMyAccount;
+// Street route between the stops of a plan, for the Android map.
+//   firebase deploy --only functions:getPlanRoute
+exports.getPlanRoute = require("./getPlanRoute").getPlanRoute;
 
 // ==============================
 //  SHARED CONFIG
