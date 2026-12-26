@@ -65,12 +65,12 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     useError.mockReturnValue({ showError: mockShowError });
   });
 
-  it('renders all three tiers and defaults to annual billing', () => {
+  it('renders the plans on sale and defaults to annual billing', () => {
     render(<PricingDashboard />);
 
     expect(screen.getByTestId('plan-card-starter')).toBeInTheDocument();
     expect(screen.getByTestId('plan-card-pro')).toBeInTheDocument();
-    expect(screen.getByTestId('plan-card-enterprise')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-card-enterprise')).toBeNull();
 
     expect(screen.getByTestId('billing-toggle-annual')).toHaveAttribute(
       'aria-pressed',
@@ -84,10 +84,8 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     // Annual view shows monthly-equivalent heroes + annual totals
     expect(screen.getByText('R414')).toBeInTheDocument();
     expect(screen.getByText('R1,248')).toBeInTheDocument();
-    expect(screen.getByText('R2,914')).toBeInTheDocument();
     expect(screen.getByText(/R4,970\/yr/)).toBeInTheDocument();
     expect(screen.getByText(/R14,970\/yr/)).toBeInTheDocument();
-    expect(screen.getByText(/R34,970\/yr/)).toBeInTheDocument();
     expect(screen.getByText('2 Months Free')).toBeInTheDocument();
   });
 
@@ -102,8 +100,7 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     );
     expect(screen.getByText('R497')).toBeInTheDocument();
     expect(screen.getByText('R1,497')).toBeInTheDocument();
-    expect(screen.getByText('R3,497')).toBeInTheDocument();
-    expect(screen.getAllByText('Billed monthly')).toHaveLength(3);
+    expect(screen.getAllByText('Billed monthly')).toHaveLength(2);
   });
 
   it('highlights the Pro tier with the Most Popular badge', () => {
@@ -116,27 +113,22 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     );
   });
 
-  it('lists every feature for each tier', () => {
+  it('lists only features that exist', () => {
     render(<PricingDashboard />);
 
     [
       'Basic Venue Card (3 HD Images)',
       'Standard Swipe Injection',
       'Basic Marketing Analytics',
-      'Unlimited Staff Logins',
       'Premium Venue Card (7s Video)',
-      'Standout Swipe Priority',
       'VIP Reservations & Guestlists',
-      'Deposit Capture via Paystack',
-      'Match-to-Visit Analytics',
-      'Everything in Pro',
-      'Staff Payout Automation',
-      'Deep Demographic Heatmaps',
-      'Full Revenue & RevPASH Analytics',
-      'Multi-Venue Group Linking',
+      'Premium Card Borders',
     ].forEach((feature) => {
       expect(screen.getByText(feature)).toBeInTheDocument();
     });
+    expect(
+      screen.queryByText(/staff|deposit|priority|heatmap|revpash/i)
+    ).toBeNull();
   });
 
   it('opens the order review instead of redirecting straight to Paystack', () => {
@@ -246,8 +238,44 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
     expect(screen.getByTestId('no-venue-notice')).toBeInTheDocument();
     expect(screen.getByTestId('plan-cta-starter')).toBeDisabled();
     expect(screen.getByTestId('plan-cta-pro')).toBeDisabled();
-    expect(screen.getByTestId('plan-cta-enterprise')).toBeDisabled();
     expect(initializeSubscription).not.toHaveBeenCalled();
+  });
+
+  it('sells nothing for a suspended venue', () => {
+    mockOutletContext = { activeVenue: { id: 'venue-1', suspended: true } };
+    render(<PricingDashboard />);
+
+    expect(screen.getByTestId('venue-suspended-notice')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-cta-pro')).toBeDisabled();
+  });
+
+  it('lets an owner buy a plan while their venue has Pro for free', () => {
+    mockOutletContext = {
+      activeVenue: {
+        id: 'venue-1',
+        subscriptionTier: 'pro',
+        verified: true,
+        compUntil: Date.now() + 86400000,
+      },
+      ownerTier: 'trial',
+    };
+    render(<PricingDashboard />);
+
+    expect(screen.getByTestId('venue-free-notice')).toHaveTextContent(
+      'Pro for free until'
+    );
+    expect(screen.getByTestId('plan-cta-pro')).not.toBeDisabled();
+  });
+
+  it('says before payment that an unapproved venue is not live yet', () => {
+    render(<PricingDashboard />);
+    expect(screen.getByTestId('venue-approval-notice')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('plan-cta-pro'));
+    expect(screen.getByTestId('checkout-review')).toHaveTextContent(
+      'goes live once BarHop has approved the venue'
+    );
+    expect(screen.queryByTestId('upgrade-notice')).toBeNull();
   });
 
   it('shows an error toast and re-enables confirm when checkout fails', async () => {
@@ -306,9 +334,8 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
       expect(
         screen.getByText('Premium Venue Card (7s Video)')
       ).toBeInTheDocument();
-      expect(screen.getByText('Match-to-Visit Analytics')).toBeInTheDocument();
       expect(screen.getByTestId('upgrade-plan-button')).toHaveTextContent(
-        'Upgrade Plan'
+        'View All Plans'
       );
       expect(screen.getByTestId('manage-billing-button')).toHaveAttribute(
         'href',
@@ -322,22 +349,18 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
 
     it('enters upgrade mode with tier-aware buttons and exits via back', () => {
       mockOutletContext = {
-        activeVenue: { id: 'venue-1', subscriptionTier: 'pro' },
+        activeVenue: { id: 'venue-1', subscriptionTier: 'starter' },
       };
       render(<PricingDashboard />);
 
       fireEvent.click(screen.getByTestId('upgrade-plan-button'));
 
-      expect(screen.getByTestId('plan-cta-pro')).toBeDisabled();
-      expect(screen.getByTestId('plan-cta-pro')).toHaveTextContent(
-        'Current Plan'
-      );
       expect(screen.getByTestId('plan-cta-starter')).toBeDisabled();
       expect(screen.getByTestId('plan-cta-starter')).toHaveTextContent(
-        'Downgrade'
+        'Current Plan'
       );
-      expect(screen.getByTestId('plan-cta-enterprise')).not.toBeDisabled();
-      expect(screen.getByTestId('plan-cta-enterprise')).toHaveTextContent(
+      expect(screen.getByTestId('plan-cta-pro')).not.toBeDisabled();
+      expect(screen.getByTestId('plan-cta-pro')).toHaveTextContent(
         'Upgrade Now'
       );
 
@@ -350,7 +373,7 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
 
     it('starts checkout for a higher tier from upgrade mode', async () => {
       mockOutletContext = {
-        activeVenue: { id: 'venue-1', subscriptionTier: 'pro' },
+        activeVenue: { id: 'venue-1', subscriptionTier: 'starter' },
       };
       initializeSubscription.mockResolvedValue({
         success: true,
@@ -359,13 +382,16 @@ describe('PricingDashboard - 3-Tier Paystack Checkout', () => {
       render(<PricingDashboard />);
 
       fireEvent.click(screen.getByTestId('upgrade-plan-button'));
-      fireEvent.click(screen.getByTestId('plan-cta-enterprise'));
+      fireEvent.click(screen.getByTestId('plan-cta-pro'));
+      expect(screen.getByTestId('upgrade-notice')).toHaveTextContent(
+        'your current plan stops'
+      );
       acceptConsent();
       fireEvent.click(screen.getByTestId('checkout-confirm'));
 
       await waitFor(() =>
         expect(initializeSubscription).toHaveBeenCalledWith({
-          tier: 'enterprise',
+          tier: 'pro',
           interval: 'annual',
           venueId: 'venue-1',
           consent: expectedConsent,

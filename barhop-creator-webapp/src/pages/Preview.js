@@ -6,7 +6,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { getVenuesByOwner, updateVenue } from '../firebase/venueService';
 import VenueCardPreview from '../components/VenueCardPreview';
-import { toPreviewData } from '../data/venuePreview';
+import VenueStatusNotice from '../components/VenueStatusNotice';
+import { missingForPublish, toPreviewData } from '../data/venuePreview';
 import {
   BrandEmptyState,
   BrandLabel,
@@ -47,19 +48,19 @@ function Preview() {
       const userVenues = await getVenuesByOwner(currentUser.uid);
       setVenues(userVenues);
 
-      if (userVenues.length > 0 && !selectedVenue) {
-        setSelectedVenue(userVenues[0]);
-      } else if (selectedVenue) {
-        const updatedVenue = userVenues.find((v) => v.id === selectedVenue.id);
-        setSelectedVenue(updatedVenue || userVenues[0]);
-      }
+      // Updater form, so the fetch does not depend on the selection it sets:
+      // that reloaded the venues in an endless loop.
+      setSelectedVenue(
+        (prev) =>
+          userVenues.find((v) => v.id === prev?.id) || userVenues[0] || null
+      );
     } catch (error) {
       console.error('Error fetching venues:', error);
       showError('Failed to load venues. Please try again later.');
     } finally {
       setLoading(false);
     }
-  }, [currentUser, showError, selectedVenue]);
+  }, [currentUser, showError]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -86,8 +87,12 @@ function Preview() {
       return;
     }
 
-    // Ownership verification happens during registration (Paystack
-    // subaccount), so every owner who can reach this toggle is verified.
+    const missing = newStatus ? missingForPublish(selectedVenue) : [];
+    if (missing.length > 0) {
+      showError(`Add ${missing.join(' and ')} before you publish.`);
+      return;
+    }
+
     try {
       await updateVenue(selectedVenue.id, { published: newStatus });
       showSuccess(
@@ -137,6 +142,12 @@ function Preview() {
   }
 
   const publishLocked = selectedVenue && !selectedVenue.published && !canPublish;
+  // Only BarHop can clear these, so there is no publish button at all.
+  const heldByBarHop =
+    selectedVenue &&
+    !selectedVenue.published &&
+    (selectedVenue.suspended === true ||
+      (canPublish && selectedVenue.verified !== true));
 
   return (
     <PageShell rings={RING_SETS.split} width="max-w-7xl">
@@ -173,6 +184,8 @@ function Preview() {
               ))}
             </BrandSelect>
           </div>
+
+          <VenueStatusNotice venue={selectedVenue} />
 
           {selectedVenue && (
             <div className={`${PANEL} flex flex-col gap-6`}>
@@ -222,7 +235,7 @@ function Preview() {
                     publish control at all — only a route to the plans page —
                     so a card can never go live without an active plan. An
                     already-published card can always be taken down. */}
-                {publishLocked ? (
+                {heldByBarHop ? null : publishLocked ? (
                   <a
                     href="/plans"
                     data-testid="publish-upgrade-link"

@@ -2,20 +2,14 @@ import { renderHook } from '@testing-library/react';
 import {
   useSubscription,
   hasTierAccess,
+  higherTier,
   FEATURE_MIN_TIER,
   TIER_ORDER,
 } from '../../hooks/useSubscription';
 
 const STARTER_FLAGS = ['canPublish', 'basicAnalytics', 'digitalGuestlist'];
-const PRO_FLAGS = [
-  'customBorders',
-  'videoUploads',
-  'vipReservations',
-  'offers',
-  'whatsappAutomation',
-];
-const ENTERPRISE_FLAGS = ['staffPayouts', 'advancedAnalytics', 'posSync'];
-const ALL_FLAGS = [...STARTER_FLAGS, ...PRO_FLAGS, ...ENTERPRISE_FLAGS];
+const PRO_FLAGS = ['customBorders', 'videoUploads', 'vipReservations'];
+const ALL_FLAGS = [...STARTER_FLAGS, ...PRO_FLAGS];
 
 const getFlags = (tier) =>
   renderHook(() => useSubscription(tier)).result.current;
@@ -36,9 +30,7 @@ describe('useSubscription - cumulative tier hierarchy', () => {
   it('starter unlocks exactly the starter flags', () => {
     const flags = getFlags('starter');
     STARTER_FLAGS.forEach((flag) => expect(flags[flag]).toBe(true));
-    [...PRO_FLAGS, ...ENTERPRISE_FLAGS].forEach((flag) =>
-      expect(flags[flag]).toBe(false)
-    );
+    PRO_FLAGS.forEach((flag) => expect(flags[flag]).toBe(false));
   });
 
   it('pro inherits starter and unlocks pro flags', () => {
@@ -46,7 +38,6 @@ describe('useSubscription - cumulative tier hierarchy', () => {
     [...STARTER_FLAGS, ...PRO_FLAGS].forEach((flag) =>
       expect(flags[flag]).toBe(true)
     );
-    ENTERPRISE_FLAGS.forEach((flag) => expect(flags[flag]).toBe(false));
   });
 
   it('enterprise unlocks every flag without manual redundancy', () => {
@@ -56,6 +47,15 @@ describe('useSubscription - cumulative tier hierarchy', () => {
 
   it('normalizes tier casing', () => {
     expect(getFlags('PRO').vipReservations).toBe(true);
+  });
+});
+
+describe('higherTier', () => {
+  it('returns the better plan, whichever side it is on', () => {
+    expect(higherTier('pro', 'trial')).toBe('pro');
+    expect(higherTier(null, 'starter')).toBe('starter');
+    expect(higherTier('starter', 'pro')).toBe('pro');
+    expect(higherTier(null, 'trial')).toBe('trial');
   });
 });
 

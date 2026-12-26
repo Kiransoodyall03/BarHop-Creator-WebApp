@@ -5,7 +5,7 @@ import { initializeSubscription } from '../firebase/subscriptionService';
 // Rank position in TIER_ORDER drives the Current Plan / Downgrade /
 // Upgrade Now states when an existing subscriber views the matrix.
 import { TIER_ORDER } from '../hooks/useSubscription';
-import { PLANS } from '../data/plans';
+import { PLANS, VISIBLE_PLANS } from '../data/plans';
 import { SUPPORT_EMAIL, TERMS_VERSION } from '../data/platform';
 import { brandButton } from './ui/Brand';
 
@@ -151,7 +151,15 @@ function ConsentCheckbox({ testId, checked, onChange, children }) {
 // *with the consumer's consent*. BarHop provisions instantly, so we have to
 // obtain that consent explicitly here — a sentence buried in the refund
 // policy that the buyer never opened would not stand up.
-function CheckoutReview({ plan, billingInterval, isLoading, onBack, onConfirm }) {
+function CheckoutReview({
+  plan,
+  venue,
+  currentTier,
+  billingInterval,
+  isLoading,
+  onBack,
+  onConfirm,
+}) {
   const [acceptsTerms, setAcceptsTerms] = useState(false);
   const [acceptsActivation, setAcceptsActivation] = useState(false);
   const isAnnual = billingInterval === 'annual';
@@ -224,11 +232,31 @@ function CheckoutReview({ plan, billingInterval, isLoading, onBack, onConfirm })
           What happens when you pay
         </p>
         <p className="mt-2 font-mono text-sm leading-relaxed text-white/70">
-          Your dashboard is provisioned, your plan features unlock, and your
-          venue card goes live in the consumer swipe stack — immediately, and
-          always within 24 hours.
+          Your plan features unlock right away, and always within 24 hours.{' '}
+          {venue.verified === true
+            ? 'Your venue card goes live in the app at the same time.'
+            : 'Your venue card goes live once BarHop has approved the venue.'}
         </p>
       </div>
+
+      {currentTier && (
+        <p
+          data-testid="upgrade-notice"
+          className="mt-6 rounded-xl border border-brand-orange/40 p-5 font-mono text-sm leading-relaxed text-white/70"
+        >
+          Your new plan starts today at the full price shown, and your current
+          plan stops. If you pay for your current plan yearly,{' '}
+          <a
+            href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+              'Upgrading a yearly plan'
+            )}`}
+            className={legalLink}
+          >
+            email support
+          </a>{' '}
+          before you upgrade.
+        </p>
+      )}
 
       <div className="mt-6 flex flex-col gap-4">
         <ConsentCheckbox
@@ -293,7 +321,7 @@ function CheckoutReview({ plan, billingInterval, isLoading, onBack, onConfirm })
   );
 }
 
-// The 3-tier checkout matrix (annual-default toggle + cards + footnote),
+// The checkout matrix (annual-default toggle + cards + footnote),
 // followed by the ECTA s43(2) review-and-consent step.
 //
 // `venue` is the venue the subscription activates/publishes (CTAs are
@@ -305,17 +333,24 @@ function PricingMatrix({ venue, currentTier = null }) {
   const [pendingTier, setPendingTier] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const { showError } = useError();
+  // Never take money for a venue that is suspended.
+  const canBuy = Boolean(venue) && venue.suspended !== true;
+  // A hidden plan still shows to an owner who is on it.
+  const plans = PLANS.filter(
+    (plan) =>
+      VISIBLE_PLANS.includes(plan) || plan.key === venue?.subscriptionTier
+  );
 
   // Selecting a plan no longer starts checkout — it opens the review step.
   const handleSelect = (tierKey) => {
-    if (!venue) return;
+    if (!canBuy) return;
     setPendingTier(tierKey);
   };
 
   const handleConfirm = async ({ acceptsTerms, acceptsActivation }) => {
     // Belt-and-braces: the button is already disabled without both ticks,
     // but never send a checkout we cannot evidence consent for.
-    if (!venue || !pendingTier || !acceptsTerms || !acceptsActivation) return;
+    if (!canBuy || !pendingTier || !acceptsTerms || !acceptsActivation) return;
     setIsLoading(true);
     try {
       const { url } = await initializeSubscription({
@@ -328,6 +363,7 @@ function PricingMatrix({ venue, currentTier = null }) {
           immediateActivation: true,
         },
       });
+      if (!url) throw new Error('Could not start checkout. Please try again.');
       window.location.href = url;
     } catch (err) {
       showError(err.message || 'Could not start checkout. Please try again.');
@@ -341,6 +377,8 @@ function PricingMatrix({ venue, currentTier = null }) {
     return (
       <CheckoutReview
         plan={pendingPlan}
+        venue={venue}
+        currentTier={currentTier}
         billingInterval={billingInterval}
         isLoading={isLoading}
         onBack={() => setPendingTier(null)}
@@ -358,14 +396,18 @@ function PricingMatrix({ venue, currentTier = null }) {
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-6 pt-4 lg:grid-cols-3 lg:items-center">
-        {PLANS.map((plan) => (
+      <div
+        className={`grid grid-cols-1 gap-6 pt-4 lg:items-center ${
+          plans.length > 2 ? 'lg:grid-cols-3' : 'mx-auto max-w-4xl lg:grid-cols-2'
+        }`}
+      >
+        {plans.map((plan) => (
           <PricingCard
             key={plan.key}
             plan={plan}
             billingInterval={billingInterval}
             currentTier={currentTier}
-            isDisabled={!venue}
+            isDisabled={!canBuy}
             onSelect={handleSelect}
           />
         ))}

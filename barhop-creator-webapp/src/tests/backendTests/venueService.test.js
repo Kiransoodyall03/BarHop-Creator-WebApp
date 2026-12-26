@@ -2,8 +2,11 @@ import {
   createVenue,
   getVenuesByOwner,
   getTonightReservations,
+  updateVenue,
+  uploadVenueImages,
+  uploadVenueVideo,
 } from '../../firebase/venueService';
-import { setDoc, getDocs } from 'firebase/firestore';
+import { deleteField, setDoc, getDocs, updateDoc } from 'firebase/firestore';
 import { doc } from 'firebase/firestore';
 
 // Bulletproof ES6 mock for Firestore
@@ -19,6 +22,7 @@ jest.mock('firebase/firestore', () => ({
   where: jest.fn(),
   orderBy: jest.fn(),
   limit: jest.fn(),
+  deleteField: jest.fn(),
   Timestamp: { now: jest.fn(() => ({ toDate: () => new Date() })) },
 }));
 
@@ -47,6 +51,8 @@ describe('venueService B2B Operations', () => {
       expect(passedData.ownerId).toBe('user123');
       expect(passedData.subscriptionTier).toBe('trial'); // Enforcing B2B default
       expect(passedData.published).toBe(false);
+      // Only an admin approves a venue.
+      expect(passedData.verified).toBe(false);
     });
 
     // This payload is an explicit allowlist, not a spread — anything the
@@ -96,6 +102,37 @@ describe('venueService B2B Operations', () => {
       await createVenue({ name: 'Test Club', coverCharge: 0 }, 'user123');
 
       expect(setDoc.mock.calls[0][1].coverCharge).toBe(0);
+    });
+  });
+
+  describe('updateVenue', () => {
+    it('deletes a cleared cover charge and keeps a zero', async () => {
+      deleteField.mockReturnValue('DELETE_FIELD');
+      await updateVenue('v1', { coverCharge: null });
+      expect(updateDoc.mock.calls[0][1].coverCharge).toBe('DELETE_FIELD');
+
+      await updateVenue('v1', { coverCharge: 0 });
+      expect(updateDoc.mock.calls[1][1].coverCharge).toBe(0);
+    });
+  });
+
+  describe('media uploads', () => {
+    it('stores phone-sized links', async () => {
+      const reply = (secure_url) => ({
+        ok: true,
+        json: async () => ({ secure_url }),
+      });
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce(reply('https://res.test/c/image/upload/v1/a.heic'))
+        .mockResolvedValueOnce(reply('https://res.test/c/video/upload/v1/b.mov'));
+
+      expect(await uploadVenueImages([new Blob(['x'])], 'v1')).toEqual([
+        'https://res.test/c/image/upload/f_auto,q_auto,c_limit,w_1080/v1/a.heic',
+      ]);
+      expect(await uploadVenueVideo(new Blob(['x']), 'v1')).toBe(
+        'https://res.test/c/video/upload/du_7,q_auto,c_limit,w_720/v1/b.mp4'
+      );
     });
   });
 

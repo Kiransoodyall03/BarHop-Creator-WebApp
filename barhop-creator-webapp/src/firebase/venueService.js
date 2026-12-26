@@ -12,6 +12,7 @@ import {
   updateDoc,
   addDoc,
   Timestamp,
+  deleteField,
 } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CLOUDINARY_CONFIG } from '../config/cloudinary';
@@ -30,6 +31,10 @@ const db = getFirestore();
 //  MEDIA UPLOADS
 // ==============================
 
+// Serves a phone-sized copy instead of the owner's full-size original.
+const withTransform = (url, transform) =>
+  url.replace('/upload/', `/upload/${transform}/`);
+
 export async function uploadVenueImages(files, venueId) {
   const uploadPromises = files.map(async (file) => {
     const formData = new FormData();
@@ -44,7 +49,7 @@ export async function uploadVenueImages(files, venueId) {
 
     if (!response.ok) throw new Error('Failed to upload image to Cloudinary');
     const data = await response.json();
-    return data.secure_url;
+    return withTransform(data.secure_url, 'f_auto,q_auto,c_limit,w_1080');
   });
   return Promise.all(uploadPromises);
 }
@@ -66,7 +71,10 @@ export async function uploadVenueVideo(file, venueId) {
 
   if (!response.ok) throw new Error('Failed to upload video to Cloudinary');
   const data = await response.json();
-  return data.secure_url;
+  return withTransform(
+    data.secure_url,
+    'du_7,q_auto,c_limit,w_720'
+  ).replace(/\.[^./]+$/, '.mp4');
 }
 
 // ==============================
@@ -128,9 +136,8 @@ export async function createVenue(venueData, ownerId) {
     subscriptionTier: 'trial', // Default B2B SaaS tier
     cardBorderStyle: safeBorderKey(venueData.cardBorderStyle),
     published: false,
-    // Ownership is verified during registration (Paystack subaccount),
-    // so anyone who can reach venue creation is already verified.
-    verified: true,
+    // Set to true only when an admin approves the venue.
+    verified: false,
     createdAt: Timestamp.now(),
     updatedAt: Timestamp.now(),
   };
@@ -168,6 +175,8 @@ export const updateVenue = async (venueId, data) => {
     ...(data.cardBorderStyle !== undefined
       ? { cardBorderStyle: safeBorderKey(data.cardBorderStyle) }
       : {}),
+    // A cleared cover charge must remove the old one: 0 would mean free entry.
+    ...(data.coverCharge === null ? { coverCharge: deleteField() } : {}),
     updatedAt: Timestamp.now(),
   });
 };

@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import GoogleButton from 'react-google-button';
-import { loginWithEmail, loginWithGoogle } from '../firebase/authService';
+import {
+  loginWithEmail,
+  loginWithGoogle,
+  resetPassword,
+} from '../firebase/authService';
 import { createUserDocument } from '../firebase/userService';
 import { useError } from '../context/ErrorContext';
+import { SUPPORT_EMAIL } from '../data/platform';
 import {
   AUTH_RINGS,
   Band,
@@ -58,6 +63,25 @@ function Login() {
       navigate('/dashboard');
     } catch (err) {
       showError(friendlyError(err.code));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    const email = formData.email.trim();
+    if (!email) {
+      showError('Enter your email address first.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await resetPassword(email);
+      showSuccess(RESET_SENT);
+    } catch (err) {
+      // Same answer either way, so nobody can test which emails have accounts.
+      if (err.code === 'auth/user-not-found') showSuccess(RESET_SENT);
+      else showError(friendlyError(err.code));
     } finally {
       setLoading(false);
     }
@@ -134,6 +158,14 @@ function Login() {
                       onChange={handleChange}
                       required
                     />
+                    <button
+                      type="button"
+                      onClick={handleForgotPassword}
+                      disabled={loading}
+                      className="self-end font-mono text-sm text-brand-pink hover:underline disabled:opacity-50"
+                    >
+                      Forgot password?
+                    </button>
                   </div>
                   <button
                     type="submit"
@@ -174,12 +206,17 @@ function Login() {
   );
 }
 
+const RESET_SENT =
+  'If there is an account for that email, we have sent a link to reset the password. Check your spam folder too.';
+
 function friendlyError(code) {
   switch (code) {
     case 'auth/user-not-found':
-      return 'No account found with this email.';
     case 'auth/wrong-password':
-      return 'Incorrect password. Please try again.';
+    case 'auth/invalid-credential':
+      return 'Wrong email or password.';
+    case 'auth/user-disabled':
+      return `This account is suspended. Email ${SUPPORT_EMAIL} for help.`;
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
     case 'auth/too-many-requests':

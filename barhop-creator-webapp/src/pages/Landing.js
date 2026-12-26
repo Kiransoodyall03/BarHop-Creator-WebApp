@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { VISIBLE_PLANS } from '../data/plans';
 import {
   Band,
   GradientLine,
@@ -23,7 +24,6 @@ const ASSETS = {
   person: '/assets/hero-person.png',
   venueCard: '/assets/shot-venue-card.png',
   dashboard: '/assets/shot-dashboard.png',
-  pricing: '/assets/shot-pricing.png',
 };
 
 // Offset colour slabs that peek out from behind each product screenshot.
@@ -259,7 +259,7 @@ function Landing() {
               <strong className="font-display font-bold text-black">
                 no loopholes
               </strong>
-              . We offer annual and monthly subscriptions at 3 tiers which scale
+              . We offer annual and monthly subscriptions on 2 plans which scale
               with your needs as your business grows — from R497 a month.
             </p>
             <div className="flex gap-3 lg:justify-end">
@@ -277,12 +277,33 @@ function Landing() {
           <>
             <OrbitRings rings={RINGS.pricing} hover />
             <div className="relative mx-auto w-full max-w-[560px]">
-              <Showcase
-                src={ASSETS.pricing}
-                alt="BarHop's three subscription tiers: Starter, Pro, and Enterprise"
-                aspect="aspect-[980/750]"
-                layers={LAYERS.pricing}
-              />
+              {LAYERS.pricing.map((layer) => (
+                <div key={layer} aria-hidden="true" className={layer} />
+              ))}
+              {/* From the live plan list, so it can't promise what we don't sell. */}
+              <div className="relative grid gap-4 rounded-2xl bg-brand-ink p-6 shadow-lg sm:grid-cols-2 sm:rounded-[28px] sm:p-8">
+                {VISIBLE_PLANS.map((plan) => (
+                  <div
+                    key={plan.key}
+                    className="rounded-2xl border border-white/15 p-5"
+                  >
+                    <h3 className="font-display text-xl font-bold text-white">
+                      {plan.name}
+                    </h3>
+                    <p className="mt-2 font-display text-3xl font-bold text-white">
+                      {plan.priceMonthly}
+                      <span className="font-mono text-sm font-normal text-white/60">
+                        /mo
+                      </span>
+                    </p>
+                    <ul className="mt-4 list-disc space-y-2 pl-4 font-mono text-sm text-white/70">
+                      {plan.features.map((feature) => (
+                        <li key={feature}>{feature}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             </div>
           </>
         }

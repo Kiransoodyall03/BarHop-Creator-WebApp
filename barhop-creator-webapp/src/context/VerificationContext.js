@@ -7,6 +7,7 @@ const VerificationContext = createContext({
   verificationStatus: null,
   detailsSubmitted: false,
   payoutsEnabled: false,
+  subscriptionTier: null,
   loading: true,
 });
 
@@ -18,6 +19,8 @@ export const VerificationProvider = ({ children }) => {
   const [verificationStatus, setVerificationStatus] = useState(null);
   const [detailsSubmitted, setDetailsSubmitted] = useState(false);
   const [payoutsEnabled, setPayoutsEnabled] = useState(false);
+  // The owner's plan. Live, so it updates when a payment lands.
+  const [subscriptionTier, setSubscriptionTier] = useState(null);
 
   useEffect(() => {
     let unsubscribe;
@@ -28,6 +31,7 @@ export const VerificationProvider = ({ children }) => {
       if (!currentUser) {
         setLoading(false);
         setVerificationStatus('UNVERIFIED');
+        setSubscriptionTier(null);
         return;
       }
 
@@ -43,8 +47,10 @@ export const VerificationProvider = ({ children }) => {
             setVerificationStatus(data.verificationStatus || 'UNVERIFIED');
             setDetailsSubmitted(data.detailsSubmitted || false);
             setPayoutsEnabled(data.payoutsEnabled || false);
+            setSubscriptionTier(data.subscriptionTier || null);
           } else {
             setVerificationStatus('UNVERIFIED');
+            setSubscriptionTier(null);
           }
           setLoading(false);
         },
@@ -69,6 +75,7 @@ export const VerificationProvider = ({ children }) => {
     verificationStatus,
     detailsSubmitted,
     payoutsEnabled,
+    subscriptionTier,
     loading,
   };
 

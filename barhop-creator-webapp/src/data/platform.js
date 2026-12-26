@@ -19,10 +19,10 @@ export const SUPPORT_EMAIL = 'kiransoodyall03@gmail.com';
 // Bumped whenever the Terms or Refund policy change materially. Stored
 // alongside every checkout consent so we can prove which version a
 // subscriber actually accepted.
-export const TERMS_VERSION = '2026-12-23';
+export const TERMS_VERSION = '2026-12-26';
 
 // Shown as "Last updated" across all four legal documents.
-export const LEGAL_LAST_UPDATED = 'December 23, 2026';
+export const LEGAL_LAST_UPDATED = 'December 26, 2026';
 
 export const PLATFORM_LEGAL = {
   // The company. BarHop is its product and keeps its own name.

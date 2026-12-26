@@ -6,8 +6,9 @@ import {
   SparklesIcon,
 } from '@heroicons/react/24/outline';
 import PricingMatrix from '../components/PricingMatrix';
-import { TIER_ORDER } from '../hooks/useSubscription';
-import { PLANS } from '../data/plans';
+import { payingTier, TIER_ORDER } from '../hooks/useSubscription';
+import { PLANS, VISIBLE_PLANS } from '../data/plans';
+import VenueStatusNotice from '../components/VenueStatusNotice';
 import {
   Chip,
   GradientText,
@@ -22,7 +23,10 @@ import {
 function ActiveSubscriptionView({ tier, onUpgrade }) {
   const plan = PLANS.find((p) => p.key === tier);
   if (!plan) return null;
-  const isTopTier = tier === TIER_ORDER[TIER_ORDER.length - 1];
+  // Nothing on sale is higher than the plan they have.
+  const isTopTier = !VISIBLE_PLANS.some(
+    (p) => TIER_ORDER.indexOf(p.key) > TIER_ORDER.indexOf(tier)
+  );
 
   return (
     <section
@@ -89,12 +93,12 @@ function ActiveSubscriptionView({ tier, onUpgrade }) {
 function PricingDashboard() {
   const [isUpgradeMode, setIsUpgradeMode] = useState(false);
   const [searchParams] = useSearchParams();
-  const { activeVenue } = useOutletContext();
+  const { activeVenue, ownerTier } = useOutletContext();
   const checkoutState = searchParams.get('checkout');
 
   // The webhook stamps 'starter' | 'pro' | 'enterprise' onto the venue;
   // 'trial', null or undefined all mean "not subscribed yet".
-  const currentTier = activeVenue && activeVenue.subscriptionTier;
+  const currentTier = payingTier(activeVenue, ownerTier);
   const hasActivePlan = TIER_ORDER.includes(currentTier);
   const showPricingMatrix = !hasActivePlan || isUpgradeMode;
 
@@ -152,13 +156,15 @@ function PricingDashboard() {
         </p>
       )}
 
+      <VenueStatusNotice venue={activeVenue} />
+
       {!activeVenue && (
         <p
           data-testid="no-venue-notice"
           className={`${PANEL} font-mono text-sm text-white/70`}
         >
-          Create your venue card first — your plan activates and publishes it
-          the moment payment clears.{' '}
+          Create your venue card first. It goes live once your plan is paid
+          and BarHop has approved the venue.{' '}
           <Link
             to="/venue/create"
             className="font-bold text-brand-orange hover:underline"

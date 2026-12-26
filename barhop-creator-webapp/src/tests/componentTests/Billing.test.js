@@ -99,7 +99,6 @@ describe('Billing - self-serve billing portal', () => {
       'Active'
     );
     expect(card).toHaveTextContent('VIP Reservations & Guestlists');
-    expect(card).toHaveTextContent('Deposit Capture via Paystack');
   });
 
   it('renders live subscription details from the overview', async () => {
@@ -203,6 +202,23 @@ describe('Billing - self-serve billing portal', () => {
     expect(ownPlan()).toHaveLength(0);
   });
 
+  // Enterprise is no longer sold, but an owner on it must still be able to pay.
+  it('keeps a hidden plan buyable for its own owner after a failed payment', async () => {
+    mockOutletContext = {
+      activeVenue: { id: 'venue-1', subscriptionTier: 'enterprise' },
+    };
+    getBillingOverview.mockResolvedValue({
+      subscription: { ...proSubscription, status: 'attention' },
+      transactions: [],
+    });
+    render(<Billing />);
+    await screen.findByTestId('payment-failed-notice');
+    expect(screen.getByTestId('billing-current-plan')).toHaveTextContent(
+      'Enterprise Plan'
+    );
+    expect(screen.getByTestId('plan-cta-enterprise')).not.toBeDisabled();
+  });
+
   it('renders the billing history from recent transactions', async () => {
     getBillingOverview.mockResolvedValue({
       subscription: proSubscription,
@@ -290,9 +306,7 @@ describe('Billing - self-serve billing portal', () => {
     expect(screen.getByTestId('plan-cta-pro')).toHaveTextContent(
       'Current Plan'
     );
-    expect(screen.getByTestId('plan-cta-enterprise')).toHaveTextContent(
-      'Upgrade Now'
-    );
+    expect(screen.queryByTestId('plan-cta-enterprise')).toBeNull();
   });
 
   it('shows the trial state with a plain matrix for unsubscribed venues', async () => {
@@ -327,6 +341,5 @@ describe('Billing - self-serve billing portal', () => {
     expect(screen.getByText('Create your venue card')).toBeInTheDocument();
     expect(screen.getByTestId('plan-cta-starter')).toBeDisabled();
     expect(screen.getByTestId('plan-cta-pro')).toBeDisabled();
-    expect(screen.getByTestId('plan-cta-enterprise')).toBeDisabled();
   });
 });

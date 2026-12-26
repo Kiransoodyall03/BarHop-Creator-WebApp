@@ -2,6 +2,7 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signInWithPopup,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
 } from 'firebase/auth';
@@ -12,6 +13,8 @@ export const registerWithEmail = (email, password) =>
 
 export const loginWithEmail = (email, password) =>
   signInWithEmailAndPassword(auth, email, password);
+
+export const resetPassword = (email) => sendPasswordResetEmail(auth, email);
 
 // Returns the full UserCredential object so we can access result.user
 export const loginWithGoogle = () => signInWithPopup(auth, googleProvider);

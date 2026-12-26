@@ -6,6 +6,9 @@
 // are the same figures as integers, mirroring TIER_PLANS.amountCents — the
 // revenue forecast needs to do arithmetic on them, and parsing "R1,497"
 // back into a number is a bug waiting to happen. Keep all three in sync.
+//
+// `hidden` plans are no longer sold but stay here so existing owners' billing
+// and the revenue forecast still find them.
 export const PLANS = [
   {
     key: 'starter',
@@ -20,7 +23,6 @@ export const PLANS = [
       'Basic Venue Card (3 HD Images)',
       'Standard Swipe Injection',
       'Basic Marketing Analytics',
-      'Unlimited Staff Logins',
     ],
   },
   {
@@ -35,16 +37,15 @@ export const PLANS = [
     priceAnnualTotalCents: 1497000,
     features: [
       'Premium Venue Card (7s Video)',
-      'Standout Swipe Priority',
       'VIP Reservations & Guestlists',
-      'Deposit Capture via Paystack',
-      'Match-to-Visit Analytics',
+      'Premium Card Borders',
     ],
   },
   {
     key: 'enterprise',
     name: 'Enterprise',
-    tagline: 'The full nightlife command center.',
+    tagline: 'Everything in Pro, with exclusive borders.',
+    hidden: true,
     priceMonthly: 'R3,497',
     priceMonthlyCents: 349700,
     priceAnnualPerMonth: 'R2,914',
@@ -52,10 +53,10 @@ export const PLANS = [
     priceAnnualTotalCents: 3497000,
     features: [
       'Everything in Pro',
-      'Staff Payout Automation',
-      'Deep Demographic Heatmaps',
-      'Full Revenue & RevPASH Analytics',
-      'Multi-Venue Group Linking',
+      'Exclusive Card Borders',
     ],
   },
 ];
+
+// The plans on sale today.
+export const VISIBLE_PLANS = PLANS.filter((plan) => !plan.hidden);

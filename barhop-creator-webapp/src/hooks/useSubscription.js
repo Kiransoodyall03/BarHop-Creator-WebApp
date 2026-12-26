@@ -23,6 +23,18 @@ export const hasTierAccess = (currentTier, requiredTier) => {
   return tierRank(currentTier) >= requiredRank;
 };
 
+// The higher of two tiers, for a venue whose own tier can differ from its
+// owner's plan (a free Pro venue, or a new one the server has not caught up).
+export const higherTier = (a, b) => (tierRank(b) > tierRank(a) ? b : a || b);
+
+// BarHop gave this venue Pro for free until compUntil (ms, server-written).
+export const isFreePro = (venue) => venue?.compUntil > Date.now();
+
+// The plan the owner pays for. A free venue's own tier is not one, or they
+// could not buy a plan before the free time ends.
+export const payingTier = (venue, ownerTier) =>
+  isFreePro(venue) ? ownerTier : venue?.subscriptionTier;
+
 // Minimum tier per feature flag. The cumulative hierarchy (enterprise ⊇
 // pro ⊇ starter) falls out of the rank comparison — never hand-write
 // per-tier flag sets.
@@ -33,14 +45,6 @@ export const FEATURE_MIN_TIER = {
   customBorders: 'pro',
   videoUploads: 'pro',
   vipReservations: 'pro',
-  // Time-boxed promos rendered on the consumer swipe card. Pro because it is
-  // the most concrete thing a venue can offer a guest mid-swipe, which makes
-  // it the clearest Starter→Pro lever.
-  offers: 'pro',
-  whatsappAutomation: 'pro',
-  staffPayouts: 'enterprise',
-  advancedAnalytics: 'enterprise',
-  posSync: 'enterprise',
 };
 
 // Central gating hook: pass venue.subscriptionTier, get boolean access

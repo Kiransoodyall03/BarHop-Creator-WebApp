@@ -280,7 +280,7 @@ function Reservations() {
         <FeatureLocked
           requiredTier="pro"
           featureName="VIP Table Management"
-          description="Upgrade to Pro to manage guestlists, capture Paystack deposits, and lock in VIP tables before the rush."
+          description="Upgrade to Pro to manage guestlists and lock in VIP tables before the rush."
         >
           <ReservationsPanel
             venueId={activeVenue.id}

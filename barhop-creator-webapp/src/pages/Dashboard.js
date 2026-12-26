@@ -16,6 +16,7 @@ import {
   aggregateAnalyticsSummary,
 } from '../firebase/analyticsService';
 import VenueCardPreview from '../components/VenueCardPreview';
+import VenueStatusNotice from '../components/VenueStatusNotice';
 import { toPreviewData } from '../data/venuePreview';
 import {
   BrandEmptyState,
@@ -156,7 +157,7 @@ const buildChecklist = (venue) => {
   const hours = venue.hours || {};
   const hoursComplete =
     Object.keys(hours).length > 0 &&
-    Object.values(hours).every((day) => day && (day.closed || day.open));
+    Object.values(hours).every((day) => day && (day.closed || (day.open && day.close)));
   const socials = venue.socialLinks || {};
 
   return [
@@ -171,10 +172,6 @@ const buildChecklist = (venue) => {
     {
       label: 'Socials linked',
       done: Boolean(socials.instagram || socials.facebook || socials.tiktok),
-    },
-    {
-      label: 'Offer added',
-      done: (venue.offers || []).length > 0,
     },
     { label: 'Venue video added', done: Boolean(venue.video) },
   ];
@@ -482,6 +479,8 @@ function Dashboard() {
           />
         </div>
       </header>
+
+      <VenueStatusNotice venue={activeVenue} />
 
       {/* Top-Level KPIs (Live) */}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-6">

@@ -94,7 +94,7 @@ function nextMonthStart(key) {
  *   GET helper from index.js.
  * @param {string} secret Paystack secret key.
  * @param {Array<string>} months Month keys to bucket into.
- * @return {Promise<Object>} {status, byMonth, transactionCount}.
+ * @return {Promise<Object>} {status, byMonth, transactionCount, truncated}.
  */
 async function fetchPaystackHistory(paystackGet, secret, months) {
   const byMonth = {};
@@ -109,13 +109,13 @@ async function fetchPaystackHistory(paystackGet, secret, months) {
   const PER_PAGE = 100;
 
   let transactionCount = 0;
+  let truncated = true; // until a page shows there is nothing left to read
   try {
     for (let page = 1; page <= MAX_PAGES; page += 1) {
       const body = await paystackGet(
-          secret, `/transaction?perPage=${PER_PAGE}&page=${page}`);
+          secret,
+          `/transaction?status=success&perPage=${PER_PAGE}&page=${page}`);
       const rows = body.data || [];
-      if (rows.length === 0) break;
-
       let sawOlderThanWindow = false;
       rows.forEach((tx) => {
         const paidAt = tx.paid_at || tx.transaction_date;
@@ -134,9 +134,12 @@ async function fetchPaystackHistory(paystackGet, secret, months) {
         transactionCount += 1;
       });
 
-      if (sawOlderThanWindow || rows.length < PER_PAGE) break;
+      if (sawOlderThanWindow || rows.length < PER_PAGE) {
+        truncated = false;
+        break;
+      }
     }
-    return {status: "ok", byMonth, transactionCount};
+    return {status: "ok", byMonth, transactionCount, truncated};
   } catch (error) {
     console.error("Paystack history error:", error.message);
     return {status: "error", byMonth, transactionCount, message: error.message};

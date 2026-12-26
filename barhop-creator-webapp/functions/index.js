@@ -16,6 +16,11 @@ if (!admin.apps.length) {
 // and reaches each function the next time it is deployed.
 setGlobalOptions({maxInstances: 20});
 
+// Below setGlobalOptions: these files define functions too.
+const {takeOne} = require("./getPlanRoute");
+const {assertAdmin, isPaidTier, venueTier, goLive, missingFromCard,
+  updateVenues} = require("./adminAction");
+
 // ==============================
 //  DISTRICT VENUE CACHE (scheduled Foursquare refresh)
 // ==============================
@@ -59,9 +64,11 @@ exports.onSquadMatch = require("./onSquadMatch").onSquadMatch;
 exports.publishVenuePopularity =
     require("./publishVenuePopularity").publishVenuePopularity;
 // Pushes about friends, squads and photos (friend requests, squad joins and
-// matches, a friend's first photo of the night, like milestones).
+// matches, squad chat, friend matches, a friend's first photo of the night,
+// like milestones). All six, or the ones left out never send.
 //   firebase deploy --only functions:pushFriendship,functions:pushSquad,
-//     functions:pushMemory,functions:pushLike
+//     functions:pushChat,functions:pushMatch,functions:pushMemory,
+//     functions:pushLike
 Object.assign(exports, require("./socialPushes").triggers);
 // Hides a photo once 3 people report it.
 //   firebase deploy --only functions:countReports
@@ -72,6 +79,11 @@ exports.deleteMyAccount = require("./deleteAccount").deleteMyAccount;
 // Street route between the stops of a plan, for the Android map.
 //   firebase deploy --only functions:getPlanRoute
 exports.getPlanRoute = require("./getPlanRoute").getPlanRoute;
+
+// Admin console actions, and the trigger that gives a paying owner's new venue
+// their plan. The deploy order is at the top of adminAction.js.
+exports.adminAction = require("./adminAction").adminAction;
+exports.onVenueWrite = require("./adminAction").onVenueWrite;
 
 // ==============================
 //  SHARED CONFIG
@@ -268,16 +280,7 @@ exports.createPaystackSubaccount = onCall(
           detailsSubmitted: true,
           payoutsEnabled: true,
         }, {merge: true});
-
-        // Mirror the outcome onto every venue this owner has listed
-        // (verified gates the manual publish toggle on Preview).
-        const venuesSnapshot = await db.collection("venues")
-            .where("ownerId", "==", ownerId).get();
-        const batch = db.batch();
-        venuesSnapshot.forEach((doc) => {
-          batch.update(doc.ref, {verified: true});
-        });
-        await batch.commit();
+        // Not venues.verified: a bank account does not prove who owns a venue.
       } catch (error) {
         console.error("Firestore update after subaccount failed:", error);
         throw new HttpsError("internal", error.message);
@@ -321,15 +324,40 @@ exports.initializePaystackSubscription = onCall(
       const appUrl = resolveAppUrl(origin);
       const ownerId = request.auth.uid;
 
+      const db = admin.firestore();
+
       // The webhook publishes the venue named in metadata, so callers
       // may only checkout against a venue they own.
       if (venueId) {
-        const venueDoc = await admin.firestore()
-            .collection("venues").doc(venueId).get();
+        const venueDoc = await db.collection("venues").doc(venueId).get();
         if (!venueDoc.exists || venueDoc.data().ownerId !== ownerId) {
           throw new HttpsError(
               "permission-denied", "You do not own this venue.");
         }
+        if (venueDoc.data().suspended === true) {
+          throw new HttpsError("failed-precondition",
+              "This venue is suspended. Contact support before you pay.");
+        }
+        const missing = missingFromCard(venueDoc.data());
+        if (missing) {
+          throw new HttpsError("failed-precondition",
+              `Finish your venue card first. It still needs: ${missing}.` +
+              (venueDoc.data().verified === true ?
+                " If you cannot change it, email support." : ""));
+        }
+      }
+
+      const owner = (await db.collection("users").doc(ownerId).get()).data() ||
+        {};
+      const billing = (await billingRef(db, ownerId).get()).data() || {};
+      // Paying again is right after a failed renewal (unpaidSince).
+      if (owner.subscriptionTier === tier && !billing.unpaidSince &&
+          billing.planCode === plan.planCode) {
+        // Venues added before onVenueWrite existed may still be on trial.
+        await applyTierToVenues(db, ownerId, null, tier);
+        throw new HttpsError("failed-precondition",
+            "You already have this plan, and it covers all your venues. " +
+            "You do not need to pay again.");
       }
 
       // The checkout review step records that the buyer accepted the Terms
@@ -663,13 +691,29 @@ async function disableOtherSubscriptions(
 }
 
 /**
+ * The plan an event paid for. Metadata alone is not proof: anyone with our
+ * public key can start a small payment and write any tier into it, so without
+ * a plan code the amount must match that tier's price.
+ * @param {Object} data Paystack event data object.
+ * @return {?string} A plan code from TIER_PLANS, or null.
+ */
+function paidPlanCode(data) {
+  const planCode = data.plan && data.plan.plan_code;
+  if (tierFromPlanCode(planCode)) return planCode;
+  const plans = TIER_PLANS[data.metadata && data.metadata.tierLevel] || {};
+  const match = data.currency === "ZAR" &&
+    Object.values(plans).find((plan) => plan.amountCents === data.amount);
+  return match ? match.planCode : null;
+}
+
+/**
  * Applies a subscription activation/renewal from a Paystack event:
- * updates the owner's user doc, then either publishes the specific
- * venue named in checkout metadata (publish-on-payment) or mirrors the
- * tier to all of the owner's venues (renewal charges arrive without
- * metadata, and must never flip `published` back on for a venue the
- * owner manually unpublished). Idempotent — charge.success and
- * subscription.create both fire for a single signup, in any order.
+ * updates the owner's user doc and the tier of all their venues, and
+ * publishes the venue named in checkout metadata if it is approved. A
+ * renewal arrives without metadata, and must never flip `published` back
+ * on for a venue the owner manually unpublished. Idempotent —
+ * charge.success and subscription.create both fire for a single signup,
+ * in any order.
  *
  * A checkout charge (carries our metadata) makes its plan the owner's
  * current plan and disables every other BarHop subscription the
@@ -682,16 +726,22 @@ async function disableOtherSubscriptions(
  */
 async function applyTierActivation(db, data, secret) {
   const ownerRef = await resolveOwnerRef(db, data);
-  const planCode = data.plan && data.plan.plan_code;
+  const planCode = paidPlanCode(data);
   const metadata = data.metadata || {};
-  const tier = metadata.tierLevel || metadata.tier ||
-    tierFromPlanCode(planCode);
+  const tier = tierFromPlanCode(planCode);
   const customerCode = data.customer && data.customer.customer_code;
 
   // Only plan charges drive tiers; ignore one-off payments and events
   // we cannot attribute (subscription.create carries no metadata — the
   // paired charge.success completes activation instead).
-  if (!ownerRef || !tier || !TIER_PLANS[tier]) return;
+  if (!ownerRef || !tier) {
+    // Only charges have paid_at. A one-off payment is no error; one that names
+    // a tier, or a plan charge with no owner, is money without a plan.
+    if (data.paid_at && (tier || metadata.tierLevel)) {
+      console.error(`Payment ${data.reference} gave nobody a plan.`);
+    }
+    return;
+  }
 
   const isCheckout = Boolean(metadata.ownerId);
   const billing = (await billingRef(db, ownerRef.id).get()).data() || {};
@@ -701,13 +751,11 @@ async function applyTierActivation(db, data, secret) {
     console.log(`Ignoring event for superseded plan ${planCode}.`);
     return;
   }
-  if (planCode) {
-    // subscription.create has no paid_at: keep the one already stored.
-    await billingRef(db, ownerRef.id).set({
-      planCode,
-      ...(paidAt ? {paidAt, unpaidSince: null} : {}),
-    }, {merge: true});
-  }
+  // subscription.create has no paid_at: keep the one already stored.
+  await billingRef(db, ownerRef.id).set({
+    planCode,
+    ...(paidAt ? {paidAt, unpaidSince: null} : {}),
+  }, {merge: true});
 
   const update = {subscriptionTier: tier};
   if (customerCode) {
@@ -721,7 +769,7 @@ async function applyTierActivation(db, data, secret) {
 
   // Last, so a Paystack fault never holds back what the owner paid for.
   // It still fails the event, and the (idempotent) retry disables again.
-  if (isCheckout && planCode && data.customer && data.customer.id) {
+  if (isCheckout && data.customer && data.customer.id) {
     await disableOtherSubscriptions(
         secret, data.customer.id, planCode, paidAt);
   }
@@ -768,16 +816,22 @@ async function ownerLosingPlan(db, data, secret) {
  */
 async function endPaidTier(db, ownerRef) {
   await ownerRef.set({subscriptionTier: "trial"}, {merge: true});
-  const venues = await db.collection("venues")
-      .where("ownerId", "==", ownerRef.id).get();
-  const batch = db.batch();
-  venues.forEach((doc) => {
-    batch.update(doc.ref, {
-      subscriptionTier: "trial",
-      ...(doc.data().published ? {published: false, hiddenUnpaid: true} : {}),
-    });
-  });
-  await batch.commit();
+  await updateVenues(db, ownerRef.id, (venue) => tierLost(venue, "trial"));
+}
+
+/**
+ * The fields for a venue whose plan or free period ended.
+ * @param {Object} venue The venue's data.
+ * @param {string} ownerTier The plan its owner still has, or "trial".
+ * @return {Object} Fields to update.
+ */
+function tierLost(venue, ownerTier) {
+  const subscriptionTier = venueTier(venue, ownerTier);
+  return {
+    subscriptionTier,
+    ...(venue.published && !isPaidTier(subscriptionTier) ?
+      {published: false, hiddenUnpaid: true} : {}),
+  };
 }
 
 // Days a venue keeps its plan after a failed renewal. The Terms (sections 5
@@ -787,6 +841,7 @@ const GRACE_DAYS = 7;
 // Ends plans whose renewal failed and was not paid within the grace period.
 // Paystack only tries the card again on the NEXT payment date, so without
 // this a failed renewal is a free month, or a free year on an annual plan.
+// Also ends the free plans the admin gave (venues.compUntil).
 //   firebase deploy --only functions:endUnpaidPlans
 exports.endUnpaidPlans = onSchedule(
     {schedule: "every day 06:00", timeZone: "Africa/Johannesburg"},
@@ -800,46 +855,37 @@ exports.endUnpaidPlans = onSchedule(
         await doc.ref.set({unpaidSince: null}, {merge: true});
         console.log(`Ended the unpaid plan of ${doc.id}.`);
       }
+
+      const comped = await db.collection("venues")
+          .where("compUntil", "<=", Date.now()).get();
+      for (const doc of comped.docs) {
+        const {ownerId} = doc.data();
+        const owner = (await db.collection("users").doc(ownerId).get()).data();
+        const ownerTier = (owner && owner.subscriptionTier) || "trial";
+        await updateVenues(db, ownerId, (venue, id) => id === doc.id ?
+          {...tierLost(venue, ownerTier), compUntil: null} : null);
+        console.log(`Ended the free plan of venue ${doc.id}.`);
+      }
     });
 
 /**
- * Publishes the venue named at checkout, or mirrors the tier to all of
- * the owner's venues when none is named (renewals) or it is gone. Venues
- * hidden because the plan was unpaid go live again.
+ * Gives all of the owner's venues their plan. The one named at checkout goes
+ * live, and so do those hidden because the plan was unpaid, but only once
+ * approved and while not suspended (goLive).
  * @param {FirebaseFirestore.Firestore} db Firestore instance.
  * @param {string} ownerId Owner uid.
  * @param {?string} venueId Venue from the checkout metadata.
  * @param {string} tier Tier key to apply.
  */
 async function applyTierToVenues(db, ownerId, venueId, tier) {
-  if (venueId) {
-    const venueRef = db.collection("venues").doc(venueId);
-    const venueDoc = await venueRef.get();
-    if (venueDoc.exists) {
-      await venueRef.update({
-        subscriptionTier: tier,
-        published: true,
-        hiddenUnpaid: false,
-      });
-      return;
-    }
-    // Venue deleted between checkout and webhook: fall through to the
-    // mirror path rather than erroring (a 500 makes Paystack retry a
-    // permanently unfulfillable event forever).
-    console.warn(`Venue ${venueId} from checkout metadata not found.`);
-  }
-
-  const venuesSnapshot = await db.collection("venues")
-      .where("ownerId", "==", ownerId).get();
-  const batch = db.batch();
-  venuesSnapshot.forEach((doc) => {
-    batch.update(doc.ref, {
-      subscriptionTier: tier,
-      ...(doc.data().hiddenUnpaid ?
-        {published: true, hiddenUnpaid: false} : {}),
-    });
+  await updateVenues(db, ownerId, (venue, id) => {
+    const subscriptionTier = venueTier(venue, tier);
+    return {
+      subscriptionTier,
+      ...(id === venueId || venue.hiddenUnpaid ?
+        goLive({...venue, subscriptionTier}) : {}),
+    };
   });
-  await batch.commit();
 }
 
 // Paystack calls this endpoint (server-to-server) for account events.
@@ -939,6 +985,11 @@ exports.searchFoursquarePlaces = onCall(
         throw new HttpsError(
             "invalid-argument", "A venue name to search for is required.");
       }
+      // Every search is billed.
+      if (!(await takeOne(request.auth.uid, "search", 50))) {
+        throw new HttpsError("resource-exhausted",
+            "You have used today's venue searches. Try again tomorrow.");
+      }
 
       const params = new URLSearchParams({
         query: String(query).trim(),
@@ -1003,15 +1054,6 @@ exports.searchFoursquarePlaces = onCall(
 //  ADMIN CONSOLE
 // ==============================
 
-// Allowlisted admin accounts. The client mirrors this to gate the /admin route
-// (src/config/admin.js), but THIS server-side check is the real control: every
-// admin callable verifies the caller's token email against it.
-const ADMIN_EMAILS = ["kiransoodyall03@gmail.com"];
-
-/**
- * Throws unless the caller is a signed-in, allowlisted admin.
- * @param {Object} request The callable request.
- */
 /**
  * Normalises an optional secret's value.
  *
@@ -1028,21 +1070,6 @@ function cleanSecret(value) {
   if (!text) return "";
   const placeholders = ["unset", "none", "todo", "placeholder", "changeme"];
   return placeholders.includes(text.toLowerCase()) ? "" : text;
-}
-
-/**
- * Rejects any caller that is not an allowlisted admin account.
- *
- * @param {Object} request The callable request.
- */
-function assertAdmin(request) {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "User must be logged in.");
-  }
-  const email = request.auth.token.email;
-  if (!email || !ADMIN_EMAILS.includes(email)) {
-    throw new HttpsError("permission-denied", "Admins only.");
-  }
 }
 
 // How many months of history the Revenue & Expenses charts and the
@@ -1092,12 +1119,22 @@ exports.getAdminRevenue = onCall(
       }
 
       // Active subscriptions → MRR (monthly-equivalent) + per-tier counts.
-      const subsBody = await paystackGet(secret, "/subscription?perPage=100");
+      // shortcut: first 2,000 subscriptions, cancelled ones included; add
+      // more pages once `truncated` comes back true.
+      const subs = [];
+      let truncated = true;
+      for (let page = 1; page <= 20 && truncated; page += 1) {
+        const body = await paystackGet(
+            secret, `/subscription?perPage=100&page=${page}`);
+        const rows = body.data || [];
+        subs.push(...rows);
+        truncated = rows.length === 100;
+      }
       const activeStatuses = ["active", "non-renewing", "attention"];
       const byTier = {starter: 0, pro: 0, enterprise: 0};
       let mrrCents = 0;
       let activeSubscriptions = 0;
-      (subsBody.data || []).forEach((sub) => {
+      subs.forEach((sub) => {
         if (!activeStatuses.includes(sub.status)) return;
         const plan = sub.plan || {};
         const tier = tierFromPlanCode(plan.plan_code || sub.plan_code);
@@ -1171,6 +1208,7 @@ exports.getAdminRevenue = onCall(
         mrrCents: Math.round(mrrCents),
         activeSubscriptions,
         byTier,
+        truncated: truncated || paystackHistory.truncated === true,
         thisMonth: {
           volumeCents: totals.total_volume || 0,
           count: totals.total_transactions || 0,

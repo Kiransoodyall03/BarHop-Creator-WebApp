@@ -1,4 +1,8 @@
-import { aggregateAnalyticsSummary } from '../../firebase/analyticsService';
+import {
+  aggregateAnalyticsSummary,
+  getVenueAnalytics,
+} from '../../firebase/analyticsService';
+import { getDocs, where } from 'firebase/firestore';
 
 jest.mock('firebase/firestore', () => ({
   getFirestore: jest.fn(() => ({})),
@@ -6,8 +10,20 @@ jest.mock('firebase/firestore', () => ({
   query: jest.fn(),
   orderBy: jest.fn(),
   limit: jest.fn(),
+  where: jest.fn(),
   getDocs: jest.fn(),
 }));
+
+describe('getVenueAnalytics', () => {
+  it('asks only for real dates, up to two days ahead', async () => {
+    getDocs.mockResolvedValueOnce({ docs: [] });
+    await getVenueAnalytics('v1');
+    const [field, op, latest] = where.mock.calls[0];
+    expect([field, op]).toEqual(['date', '<=']);
+    expect(latest).toBeInstanceOf(Date);
+    expect(latest - Date.now()).toBeLessThanOrEqual(2 * 86400000);
+  });
+});
 
 describe('aggregateAnalyticsSummary', () => {
   it('sums every counter across days', () => {

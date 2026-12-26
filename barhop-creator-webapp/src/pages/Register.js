@@ -9,10 +9,12 @@ import {
 } from '../firebase/authService';
 import {
   createUserDocument,
+  getUserDocument,
   saveBusinessProfile,
 } from '../firebase/userService';
 import { callCreatePaystackSubaccount } from '../firebase/venueService';
 import { useAuth } from '../context/AuthContext';
+import { SUPPORT_EMAIL } from '../data/platform';
 import {
   AUTH_RINGS,
   CARD_LAYERS,
@@ -53,6 +55,9 @@ const SA_BANKS = [
   { code: '580105', name: 'Investec' },
   { code: '678910', name: 'TymeBank (GoTyme)' },
   { code: '679000', name: 'Discovery Bank' },
+  { code: '450105', name: 'Capitec Business' },
+  { code: '430000', name: 'African Bank' },
+  { code: '462005', name: 'Bidvest Bank' },
 ];
 
 const SA_PROVINCES = [
@@ -245,6 +250,8 @@ function friendlyError(err) {
       return 'Please enter a valid email address.';
     case 'auth/weak-password':
       return 'Password must be at least 8 characters.';
+    case 'auth/user-disabled':
+      return `This account is suspended. Email ${SUPPORT_EMAIL} for help.`;
     case 'auth/popup-closed-by-user':
       return 'Google sign-in was cancelled.';
     default:
@@ -376,6 +383,9 @@ function Register() {
     try {
       const { user } = await loginWithGoogle();
       await createUserDocument(user);
+      // Bring back whatever a returning owner already saved.
+      const saved = await getUserDocument(user.uid);
+      if (saved) setForm(prefillFromUser(saved));
       // Names/email come from the Google profile; if this account is
       // already verified the route guard redirects to the dashboard.
       setDirection('fwd');
@@ -805,6 +815,18 @@ function Register() {
           ))}
         </select>
       </Field>
+      <p className="font-mono text-sm text-brand-muted">
+        Bank not listed?{' '}
+        <a
+          href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(
+            'My bank is not listed'
+          )}`}
+          className="font-bold text-brand-pink hover:underline"
+        >
+          Email support
+        </a>{' '}
+        with the bank&apos;s name. Do not send your account number.
+      </p>
       <Field label="Business Account Number">
         <input
           className={inputClass}

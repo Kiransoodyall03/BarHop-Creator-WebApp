@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Preview from '../../pages/Preview.js';
 import { useAuth } from '../../context/AuthContext.js';
 import { useError } from '../../context/ErrorContext.js';
@@ -28,8 +28,9 @@ const buildVenue = (overrides = {}) => ({
   address: '12 Long Street',
   category: 'club',
   description: 'A club',
-  images: [],
+  images: ['https://img/1.jpg'],
   published: false,
+  verified: true,
   subscriptionTier: 'trial',
   ...overrides,
 });
@@ -49,9 +50,8 @@ describe('Preview Page - tier-gated publish toggle', () => {
   });
 
   const renderWithVenue = async (venue) => {
-    // Stable array identity so Preview's refetch settles.
-    const venues = [venue];
-    getVenuesByOwner.mockResolvedValue(venues);
+    // New objects on each read, as Firestore gives.
+    getVenuesByOwner.mockImplementation(async () => [{ ...venue }]);
     render(<Preview />);
     // Always present once a venue is selected, regardless of publish gate.
     await screen.findByText('Optimize Card');
@@ -95,6 +95,48 @@ describe('Preview Page - tier-gated publish toggle', () => {
     await waitFor(() =>
       expect(updateVenue).toHaveBeenCalledWith('venue-1', { published: true })
     );
+  });
+
+  it('loads the venues once, not in a loop', async () => {
+    await renderWithVenue(buildVenue());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(getVenuesByOwner).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a paid venue until BarHop approves it', async () => {
+    await renderWithVenue(
+      buildVenue({ subscriptionTier: 'pro', verified: false })
+    );
+    expect(screen.getByTestId('venue-approval-notice')).toHaveTextContent(
+      'Waiting for BarHop to approve this venue.'
+    );
+    expect(
+      screen.queryByTestId('publish-toggle-button')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows a suspended venue a support contact and no publish control', async () => {
+    await renderWithVenue(
+      buildVenue({ subscriptionTier: 'pro', suspended: true })
+    );
+    expect(screen.getByText('email support')).toHaveAttribute(
+      'href',
+      expect.stringContaining('mailto:')
+    );
+    expect(
+      screen.queryByTestId('publish-toggle-button')
+    ).not.toBeInTheDocument();
+  });
+
+  it('names what is missing instead of publishing an unfinished card', async () => {
+    await renderWithVenue(
+      buildVenue({ subscriptionTier: 'starter', images: [] })
+    );
+    fireEvent.click(screen.getByTestId('publish-toggle-button'));
+    expect(mockShowError).toHaveBeenCalledWith(
+      'Add at least one image before you publish.'
+    );
+    expect(updateVenue).not.toHaveBeenCalled();
   });
 
   it('lets an enterprise venue publish', async () => {

@@ -1,3 +1,16 @@
+// What a card still needs before its owner can publish it. Checkout is
+// stricter and needs a pin too; an older approved venue can borrow its pin from
+// its Foursquare listing, and its owner could not add one.
+export function missingForPublish(venue) {
+  const hasPin =
+    typeof venue.latitude === 'number' && typeof venue.longitude === 'number';
+  return [
+    !venue.name && 'a name',
+    !venue.address && !hasPin && 'an address',
+    !(venue.images && venue.images.length > 0) && 'at least one image',
+  ].filter(Boolean);
+}
+
 // Adapter from a Firestore venue doc to VenueCardPreview's prop shape.
 // The two differ (`venue.name` vs `venueData.title`), so passing a raw
 // venue straight in silently renders the "Venue Title" placeholder.

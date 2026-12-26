@@ -9,7 +9,7 @@ import {
   Section,
   SubHeading,
 } from '../components/ui/Legal';
-import { PLANS } from '../data/plans';
+import { VISIBLE_PLANS } from '../data/plans';
 import { PLATFORM_LEGAL, SUPPORT_EMAIL } from '../data/platform';
 
 // Public Legal Information page at /legal.
@@ -118,16 +118,10 @@ function Legal() {
             swiping.
           </Item>
           <Item term="Manage reservations">
-            VIP tables, guest lists and party bookings, including deposit
-            capture where the plan allows it.
+            VIP tables, guest lists and party bookings, on the Pro plan.
           </Item>
           <Item term="See analytics">
-            impressions, swipe and match rates, and — on higher tiers —
-            demographic breakdowns and revenue analytics.
-          </Item>
-          <Item term="Route payouts">
-            automated staff and promoter payouts through Paystack subaccounts on
-            the Enterprise tier.
+            impressions, swipe and match rates.
           </Item>
         </List>
         <p>
@@ -148,7 +142,7 @@ function Legal() {
           Current subscription prices, in South African Rand, billed in advance:
         </p>
         <dl className="mt-2">
-          {PLANS.map((plan) => (
+          {VISIBLE_PLANS.map((plan) => (
             <InfoRow
               key={plan.key}
               label={plan.name}
@@ -178,8 +172,6 @@ function Legal() {
           </Item>
           <Item term="Additional costs">
             there are no setup fees, per-seat charges or hidden platform fees.
-            Transaction fees on deposits you capture from your own guests are
-            disclosed in the dashboard before you enable that feature.
           </Item>
         </List>
       </Section>
@@ -197,8 +189,8 @@ function Legal() {
             the features of your chosen tier are unlocked on your account;
           </Item>
           <Item>
-            your venue card is published into the BarHop consumer app and enters
-            the swipe stack; and
+            your venue card is published into the BarHop consumer app once we
+            have approved the venue; and
           </Item>
           <Item>
             an invoice is emailed to the billing address on your account.
@@ -208,7 +200,8 @@ function Legal() {
         <SubHeading>When it happens</SubHeading>
         <p>
           Immediately. Provisioning is triggered the moment Paystack authorises
-          your payment and typically completes within seconds.
+          your payment and typically completes within seconds. We check each new
+          venue ourselves, so its card goes live only after we approve it.
         </p>
         <Callout title="Our delivery guarantee">
           <p>
@@ -396,6 +389,79 @@ function Legal() {
           </Item>
         </List>
 
+        <SubHeading>Why we process personal information</SubHeading>
+        <p>
+          To run accounts and the service, take subscription payments, verify
+          businesses, keep the platform safe and meet legal duties. The full
+          list is in{' '}
+          <Link to="/privacy#how-we-use" className={DOC_LINK}>
+            section 5 of our Privacy Policy
+          </Link>
+          .
+        </p>
+
+        <SubHeading>Whose information we hold</SubHeading>
+        <List>
+          <Item term="App users">
+            account, profile, location, activity, photo and message data
+            (Privacy Policy section 2).
+          </Item>
+          <Item term="Venue owners and their businesses">
+            identity, contact, banking and billing data (Privacy Policy section
+            3).
+          </Item>
+        </List>
+
+        <SubHeading>Who receives it</SubHeading>
+        <p>
+          Other users and venues as each person&apos;s settings and bookings
+          allow, the operators who process data for us, and authorities where
+          the law requires it. See{' '}
+          <Link to="/privacy#sharing" className={DOC_LINK}>
+            section 7
+          </Link>{' '}
+          and{' '}
+          <Link to="/privacy#operators" className={DOC_LINK}>
+            section 8
+          </Link>{' '}
+          of our Privacy Policy.
+        </p>
+
+        <SubHeading>Transfers outside South Africa</SubHeading>
+        <p>
+          Some of our operators process data on servers outside South Africa.
+          See{' '}
+          <Link to="/privacy#international" className={DOC_LINK}>
+            section 14 of our Privacy Policy
+          </Link>
+          .
+        </p>
+
+        <SubHeading>Security measures</SubHeading>
+        <p>
+          Encryption in transit and at rest, access rules per account, and
+          sensitive operations run only on our servers. See{' '}
+          <Link to="/privacy#security" className={DOC_LINK}>
+            section 10 of our Privacy Policy
+          </Link>
+          .
+        </p>
+
+        <SubHeading>The Information Regulator&apos;s PAIA guide</SubHeading>
+        <p>
+          The Information Regulator publishes a guide on how to use PAIA. You
+          can get it from{' '}
+          <a
+            href="https://inforegulator.org.za"
+            target="_blank"
+            rel="noreferrer"
+            className={DOC_LINK}
+          >
+            inforegulator.org.za
+          </a>
+          .
+        </p>
+
         <SubHeading>Records available without a formal request</SubHeading>
         <p>
           Our Terms &amp; Conditions, Privacy Policy, Refund Policy, pricing and
@@ -445,9 +511,9 @@ function Legal() {
         <List>
           <Item term="Advertising Regulatory Board (ARB)">
             promotional content published through BarHop must comply with the
-            ARB Code of Advertising Practice, including its alcohol appendix. We
-            apply the required responsible-drinking message automatically to
-            media uploaded through the dashboard.
+            ARB Code of Advertising Practice, including its alcohol appendix.
+            Venues must include the required responsible-drinking message in
+            their own media.
           </Item>
           <Item term="Film and Publication Board (FPB)">
             content from adult-entertainment venues is subject to classification

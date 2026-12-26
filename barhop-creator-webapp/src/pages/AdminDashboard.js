@@ -11,7 +11,17 @@ import {
   TicketIcon,
   TrashIcon,
 } from '@heroicons/react/24/outline';
-import { getFirestore, collection, doc, onSnapshot } from 'firebase/firestore';
+import {
+  getFirestore,
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+} from 'firebase/firestore';
+import AdminActionButton from '../components/admin/AdminActionButton';
+import ApprovalList from '../components/admin/ApprovalList';
+import PeopleLookup from '../components/admin/PeopleLookup';
 import RevenueExpensesTab from '../components/admin/RevenueExpensesTab';
 import PredictRevenueTab from '../components/admin/PredictRevenueTab';
 import BorderStudioTab from '../components/admin/BorderStudioTab';
@@ -24,11 +34,20 @@ import {
   subscribeToVoucherCodes,
   voucherStatus,
 } from '../firebase/voucherService';
+import {
+  asText,
+  getOwners,
+  HISTORY_LIMIT,
+  OWNER_LIMIT,
+  subscribeToHistory,
+} from '../firebase/adminService';
+import { subscribeToReports } from '../firebase/reportService';
 import { logout } from '../firebase/authService';
 import { useError } from '../context/ErrorContext';
 import {
   BrandInput,
   BrandLabel,
+  BrandSelect,
   BrandSpinner,
   BrandButton,
   chipClasses,
@@ -58,6 +77,16 @@ const FOURSQUARE_FREE_CALLS = 500;
 const PREMIUM_NOTE =
   'Premium calls bill from credits ($10 / 10 000) and do not use the free Pro allowance.';
 const CURRENT_MONTH = new Date().toISOString().slice(0, 7); // YYYY-MM
+
+// shortcut: venues past this cap are missing from every list and total, add paging before 1000 venues.
+const VENUE_LIMIT = 1000;
+const ROWS_SHOWN = 100;
+// The refresh runs every 2 days, so 3 days without one means it failed.
+const STALE_MS = 3 * 24 * 60 * 60 * 1000;
+
+const isStale = (t) => Date.now() - (t?.toMillis?.() ?? 0) > STALE_MS;
+
+const isFuture = (ms) => ms > Date.now();
 
 const fmtNum = (n) => (n ?? 0).toLocaleString();
 
@@ -99,14 +128,15 @@ function TierPill({ tier }) {
 }
 
 // Table styling is shared by every directory/report table on this page.
-const TH = 'pb-3 font-mono text-xs font-bold uppercase tracking-wider text-white/45';
+const TH =
+  'pb-3 font-mono text-xs font-bold uppercase tracking-wider text-white/45';
 const TR = 'border-t border-white/10';
 const TD = 'py-3 pr-4 font-mono text-sm text-white/85';
 const TD_MUTED = 'py-3 pr-4 font-mono text-sm text-white/55';
 
 // --- Overview tab ---
 
-function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
+function OverviewTab({ venues, stats, usage, districtCache, indexUpdatedAt }) {
   // Only Pro-billed calls draw on the free allowance. That is every call except
   // the Premium ones — so now that the org holds credits and the district
   // refresh can request photos, refresh spend should move OUT of this bar and
@@ -121,6 +151,8 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
 
   return (
     <div className="flex flex-col gap-8">
+      <ApprovalList venues={venues} />
+
       <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-5">
         <StatCard
           label="Live Venues"
@@ -132,7 +164,11 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
           value={fmtNum(stats.subscribed)}
           hint="Paid tiers"
         />
-        <StatCard label="Owners" value={fmtNum(stats.owners)} />
+        <StatCard
+          label="Owners"
+          value={fmtNum(stats.owners)}
+          hint="With at least one venue"
+        />
         <StatCard
           label="Active Districts"
           value={fmtNum(stats.activeDistricts)}
@@ -235,6 +271,11 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
                       </td>
                       <td className={`${TD_MUTED} text-right`}>
                         {fmtTs(d.fetchedAt)}
+                        {isStale(d.fetchedAt) && (
+                          <span className={chipClasses('warn', 'ml-2')}>
+                            Out of date
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -250,39 +291,72 @@ function OverviewTab({ stats, usage, districtCache, indexUpdatedAt }) {
 
 // --- Venues & Owners tab (searchable) ---
 
-function DirectoryTab({ venues, users }) {
-  const [mode, setMode] = useState('venues');
-  const [query, setQuery] = useState('');
-  const q = query.trim().toLowerCase();
+// One status per venue: the label, its chip tone, and the filter it answers to.
+function venueStatus(v) {
+  if (v.suspended === true) return { label: 'Hidden', tone: 'danger' };
+  if (v.verified !== true) return { label: 'Waiting', tone: 'warn' };
+  return v.published === true
+    ? { label: 'Live', tone: 'success' }
+    : { label: 'Draft', tone: 'neutral' };
+}
 
-  const filteredVenues = useMemo(() => {
-    if (!q) return venues;
-    return venues.filter((v) =>
-      [v.name, v.address, v.placeId, v.ownerId, v.id].some((f) =>
-        (f || '').toLowerCase().includes(q)
-      )
-    );
-  }, [venues, q]);
+function DirectoryTab({ venues, person, onOpenPerson }) {
+  const { showError } = useError();
+  const [mode, setMode] = useState(person ? 'people' : 'venues');
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [users, setUsers] = useState([]);
+  const q = search.trim().toLowerCase();
+
+  useEffect(() => {
+    if (mode !== 'owners') return undefined;
+    let current = true;
+    getOwners()
+      .then((next) => current && setUsers(next))
+      .catch((error) =>
+        showError(`Could not load the owners. ${error.message}`)
+      );
+    return () => {
+      current = false;
+    };
+  }, [mode, showError]);
+
+  const openPerson = (uid) => {
+    onOpenPerson(uid);
+    setMode('people');
+  };
+
+  const filteredVenues = useMemo(
+    () =>
+      venues.filter(
+        (v) =>
+          (!status || venueStatus(v).label === status) &&
+          [v.name, v.address, v.placeId, v.ownerId, v.id].some((f) =>
+            (f || '').toLowerCase().includes(q)
+          )
+      ),
+    [venues, q, status]
+  );
 
   const filteredOwners = useMemo(() => {
     if (!q) return users;
     return users.filter((u) =>
-      [u.email, u.displayName, u.firstName, u.lastName].some((f) =>
-        (f || '').toLowerCase().includes(q)
-      )
+      [u.email, u.displayName].some((f) => f.toLowerCase().includes(q))
     );
   }, [users, q]);
 
-  const rows = mode === 'venues' ? filteredVenues : filteredOwners;
+  const matches = mode === 'venues' ? filteredVenues : filteredOwners;
+  const rows = matches.slice(0, ROWS_SHOWN);
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center gap-3">
         <div className="inline-flex rounded-lg border border-white/20 bg-white/[0.06] p-1">
-          {['venues', 'owners'].map((m) => (
+          {['venues', 'owners', 'people'].map((m) => (
             <button
               key={m}
               type="button"
+              aria-pressed={mode === m}
               onClick={() => setMode(m)}
               className={`rounded-md px-4 py-1.5 font-display text-sm font-bold capitalize transition ${
                 mode === m
@@ -294,114 +368,265 @@ function DirectoryTab({ venues, users }) {
             </button>
           ))}
         </div>
-        <div className="relative min-w-[16rem] flex-1">
-          <MagnifyingGlassIcon
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40"
-            aria-hidden="true"
-          />
-          <BrandInput
-            type="search"
-            className="pl-9"
-            placeholder={`Search ${mode}…`}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        <span className="font-mono text-sm text-white/50">
-          {rows.length} {mode}
-        </span>
-      </div>
-
-      <div className={`${PANEL} overflow-x-auto`}>
-        {mode === 'venues' ? (
-          <table className="w-full text-left">
-            <thead>
-              <tr>
-                <th className={TH}>Venue</th>
-                <th className={TH}>Status</th>
-                <th className={TH}>Tier</th>
-                <th className={TH}>Foursquare</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((v) => (
-                <tr key={v.id} className={`${TR} align-top`}>
-                  <td className={TD}>
-                    <p className="font-bold text-white">
-                      {v.name || '(unnamed)'}
-                    </p>
-                    <p className="text-xs text-white/50">{v.address}</p>
-                  </td>
-                  <td className={TD}>
-                    <span
-                      className={
-                        v.published ? 'text-brand-green' : 'text-white/50'
-                      }
-                    >
-                      {v.published ? 'Live' : 'Draft'}
-                    </span>
-                  </td>
-                  <td className={TD}>
-                    <TierPill tier={v.subscriptionTier} />
-                  </td>
-                  <td className={`${TD_MUTED} text-xs`}>
-                    {v.placeId ? v.placeId : '— none —'}
-                  </td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={4}
-                    className="py-6 text-center font-mono text-sm text-white/50"
-                  >
-                    No matching venues.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        ) : (
-          <table className="w-full text-left">
-            <thead>
-              <tr>
-                <th className={TH}>Owner</th>
-                <th className={TH}>Email</th>
-                <th className={TH}>Tier</th>
-                <th className={TH}>Verification</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((u) => (
-                <tr key={u.id} className={TR}>
-                  <td className={TD}>
-                    {u.displayName ||
-                      `${u.firstName || ''} ${u.lastName || ''}`.trim() ||
-                      '(no name)'}
-                  </td>
-                  <td className={TD_MUTED}>{u.email}</td>
-                  <td className={TD}>
-                    <TierPill tier={u.subscriptionTier} />
-                  </td>
-                  <td className={TD_MUTED}>
-                    {u.verificationStatus || 'UNVERIFIED'}
-                  </td>
-                </tr>
-              ))}
-              {rows.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={4}
-                    className="py-6 text-center font-mono text-sm text-white/50"
-                  >
-                    No matching owners.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+        {mode === 'venues' && (
+          <BrandSelect
+            aria-label="Show venues"
+            className="!w-auto"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+          >
+            <option value="">All venues</option>
+            {['Waiting', 'Live', 'Draft', 'Hidden'].map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </BrandSelect>
+        )}
+        {mode !== 'people' && (
+          <div className="relative min-w-[14rem] flex-1">
+            <MagnifyingGlassIcon
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-white/40"
+              aria-hidden="true"
+            />
+            <BrandInput
+              type="search"
+              className="pl-9"
+              aria-label={`Search ${mode}`}
+              placeholder={`Search ${mode}…`}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        )}
+        {mode !== 'people' && (
+          <span className="font-mono text-sm text-white/50">
+            {matches.length} {mode}
+            {matches.length > ROWS_SHOWN &&
+              ` · first ${ROWS_SHOWN} shown, search to narrow`}
+          </span>
         )}
       </div>
+      {mode === 'owners' && users.length >= OWNER_LIMIT && (
+        <p className="font-mono text-sm text-brand-orange">
+          Only {OWNER_LIMIT} owners are loaded. Use People to find anyone else.
+        </p>
+      )}
+
+      {mode === 'people' ? (
+        <PeopleLookup key={person} initial={person} />
+      ) : (
+        <div className={`${PANEL} overflow-x-auto`}>
+          {mode === 'venues' ? (
+            <table className="w-full text-left">
+              <thead>
+                <tr>
+                  <th className={TH}>Venue</th>
+                  <th className={TH}>Status</th>
+                  <th className={TH}>Tier</th>
+                  <th className={TH}>Foursquare</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((v) => (
+                  <tr key={v.id} className={`${TR} align-top`}>
+                    <td className={TD}>
+                      <p className="font-bold text-white">
+                        {v.name || '(unnamed)'}
+                      </p>
+                      <p className="text-xs text-white/50">{v.address}</p>
+                      {/* Under the name, so a phone shows them without scrolling sideways. */}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {v.suspended === true ? (
+                          <AdminActionButton
+                            key="restore"
+                            action="restoreVenue"
+                            id={v.id}
+                            label="Restore"
+                            name={v.name || v.id}
+                          />
+                        ) : (
+                          <AdminActionButton
+                            key="hide"
+                            action="suspendVenue"
+                            id={v.id}
+                            label="Hide"
+                            name={v.name || v.id}
+                            variant="danger"
+                            note="The venue comes off the app until you restore it. A Paystack plan keeps charging until you cancel it in Paystack."
+                          />
+                        )}
+                        <AdminActionButton
+                          action="compVenue"
+                          id={v.id}
+                          label="Give free months"
+                          name={v.name || v.id}
+                          note="Free Pro plan for this venue. It ends by itself."
+                        />
+                        {v.ownerId && (
+                          <BrandButton
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Open owner of ${v.name || v.id}`}
+                            onClick={() => openPerson(v.ownerId)}
+                          >
+                            Open owner
+                          </BrandButton>
+                        )}
+                      </div>
+                    </td>
+                    <td className={TD}>
+                      <span className={chipClasses(venueStatus(v).tone)}>
+                        {venueStatus(v).label}
+                      </span>
+                    </td>
+                    <td className={TD}>
+                      <TierPill tier={v.subscriptionTier} />
+                      {isFuture(v.compUntil) && (
+                        <p className="mt-2 text-xs text-white/50">
+                          Free until {fmtTs(v.compUntil)}
+                        </p>
+                      )}
+                    </td>
+                    <td className={`${TD_MUTED} text-xs`}>
+                      {v.placeId ? v.placeId : '— none —'}
+                    </td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="py-6 text-center font-mono text-sm text-white/50"
+                    >
+                      No matching venues.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-left">
+              <thead>
+                <tr>
+                  <th className={TH}>Owner</th>
+                  <th className={TH}>Email</th>
+                  <th className={TH}>Tier</th>
+                  <th className={TH}>Verification</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((u) => (
+                  <tr key={u.id} className={TR}>
+                    <td className={TD}>
+                      {u.displayName || '(no name)'}
+                      {u.suspended === true && (
+                        <span className={chipClasses('danger', 'ml-2')}>
+                          Suspended
+                        </span>
+                      )}
+                      <div className="mt-2">
+                        <BrandButton
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Open ${u.email || u.id}`}
+                          onClick={() => openPerson(u.id)}
+                        >
+                          Open
+                        </BrandButton>
+                      </div>
+                    </td>
+                    <td className={TD_MUTED}>{u.email}</td>
+                    <td className={TD}>
+                      <TierPill tier={u.subscriptionTier} />
+                    </td>
+                    <td className={TD_MUTED}>
+                      {u.verificationStatus || 'UNVERIFIED'}
+                    </td>
+                  </tr>
+                ))}
+                {rows.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={4}
+                      className="py-6 text-center font-mono text-sm text-white/50"
+                    >
+                      No matching owners.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// --- History tab (what the admin did, newest first) ---
+
+function HistoryTab() {
+  const { showError } = useError();
+  const [entries, setEntries] = useState(null);
+
+  useEffect(
+    () =>
+      subscribeToHistory(setEntries, (error) => {
+        setEntries([]);
+        showError(`Could not load the history. ${error.message}`);
+      }),
+    [showError]
+  );
+
+  return (
+    <div className={`${PANEL} overflow-x-auto`}>
+      <PanelTitle
+        title="History"
+        subtitle={`The newest ${HISTORY_LIMIT} admin actions.`}
+      />
+      {entries === null && <BrandSpinner className="mt-4" />}
+      {entries?.length === 0 && (
+        <p className={`mt-4 ${WELL} font-mono text-sm text-white/55`}>
+          Nothing to show yet.
+        </p>
+      )}
+      {entries?.length > 0 && (
+        <table className="mt-4 w-full text-left">
+          <thead>
+            <tr>
+              <th className={TH}>Action</th>
+              <th className={TH}>Reason</th>
+              <th className={TH}>When</th>
+              <th className={TH}>By</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((e) => (
+              <tr key={e.id} className={`${TR} align-top`}>
+                <td className={TD}>
+                  <span className={chipClasses(e.ok ? 'success' : 'danger')}>
+                    {e.ok ? 'Done' : 'Failed'}
+                  </span>
+                  <p className="mt-2 font-bold text-white">
+                    {e.action}
+                    {e.months ? ` (${e.months} months)` : ''}
+                  </p>
+                  <p className="break-all text-xs text-white/50">
+                    {e.targetId}
+                  </p>
+                </td>
+                <td className={`${TD_MUTED} break-words`}>
+                  {e.reason || '—'}
+                  {e.error && <p className="text-brand-pink">{e.error}</p>}
+                </td>
+                <td className={TD_MUTED}>{fmtTs(e.at)}</td>
+                <td className={`${TD_MUTED} break-all`}>{e.adminEmail}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -664,7 +889,11 @@ function VouchersTab() {
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
-            <BrandButton type="submit" disabled={saving} data-testid="create-voucher">
+            <BrandButton
+              type="submit"
+              disabled={saving}
+              data-testid="create-voucher"
+            >
               <TicketIcon className="h-4 w-4" aria-hidden="true" />
               {saving ? 'Creating…' : 'Create Code'}
             </BrandButton>
@@ -724,7 +953,8 @@ function VouchersTab() {
                       </span>
                     </td>
                     <td className={TD_MUTED}>
-                      {v.months ?? 1} {(v.months ?? 1) === 1 ? 'month' : 'months'}
+                      {v.months ?? 1}{' '}
+                      {(v.months ?? 1) === 1 ? 'month' : 'months'}
                     </td>
                     <td className={TD}>
                       {fmtNum(used)}
@@ -747,7 +977,9 @@ function VouchersTab() {
                         <button
                           type="button"
                           onClick={() => handleToggle(v)}
-                          title={paused ? `Resume ${v.code}` : `Pause ${v.code}`}
+                          title={
+                            paused ? `Resume ${v.code}` : `Pause ${v.code}`
+                          }
                           aria-label={
                             paused ? `Resume ${v.code}` : `Pause ${v.code}`
                           }
@@ -805,6 +1037,7 @@ const TABS = [
   'Predict Revenue',
   'Vouchers',
   'Border Studio',
+  'History',
 ];
 
 // Tabs that render from the page-level Firestore listeners and so must wait on
@@ -819,7 +1052,10 @@ function AdminDashboard() {
   const [tab, setTab] = useState('Overview');
 
   const [venues, setVenues] = useState([]);
-  const [users, setUsers] = useState([]);
+  const [reports, setReports] = useState(null);
+  const [reportsCapped, setReportsCapped] = useState(false);
+  const [reportsFailed, setReportsFailed] = useState(false);
+  const [person, setPerson] = useState('');
   const [districtDocs, setDistrictDocs] = useState([]);
   const [cacheDocs, setCacheDocs] = useState([]);
   const [indexDoc, setIndexDoc] = useState(null);
@@ -834,14 +1070,30 @@ function AdminDashboard() {
 
     const unsubs = [
       onSnapshot(
-        collection(db, 'venues'),
+        query(collection(db, 'venues'), limit(VENUE_LIMIT)),
         (s) => {
-          setVenues(map(s));
+          setVenues(
+            map(s).map((v) => ({
+              ...v,
+              name: asText(v.name),
+              address: asText(v.address),
+              placeId: asText(v.placeId),
+            }))
+          );
           setReady(true);
         },
         onErr
       ),
-      onSnapshot(collection(db, 'users'), (s) => setUsers(map(s)), onErr),
+      subscribeToReports(
+        (next, capped) => {
+          setReports(next);
+          setReportsCapped(capped);
+        },
+        () => {
+          setReportsFailed(true);
+          showError('Could not load reports. Check admin access.');
+        }
+      ),
       onSnapshot(
         collection(db, 'districts'),
         (s) => setDistrictDocs(map(s)),
@@ -882,11 +1134,11 @@ function AdminDashboard() {
       withPlaceId,
       byTier,
       subscribed: byTier.starter + byTier.pro + byTier.enterprise,
-      owners: users.length,
+      owners: new Set(venues.map((v) => v.ownerId).filter(Boolean)).size,
       totalDistricts: districtDocs.length,
       activeDistricts: districtDocs.filter((d) => d.active === true).length,
     };
-  }, [venues, users, districtDocs]);
+  }, [venues, districtDocs]);
 
   const districtCache = useMemo(
     () =>
@@ -910,6 +1162,10 @@ function AdminDashboard() {
     premium: usageDoc?.premiumCalls || 0,
   };
 
+  const openReports = reports?.length
+    ? ` (${reports.length}${reportsCapped ? '+' : ''})`
+    : '';
+
   const handleLogout = useCallback(async () => {
     await logout();
     navigate('/');
@@ -922,7 +1178,7 @@ function AdminDashboard() {
       <PageHeading
         eyebrow="Internal"
         title="Admin Console"
-        description="Live platform telemetry: venue and owner directories, Foursquare quota, Paystack revenue, and Pro voucher codes."
+        description="Approve venues, settle reports, manage accounts, and see revenue, Foursquare use and voucher codes."
         actions={
           <>
             <span className="inline-flex items-center gap-1.5 font-mono text-sm text-white/60">
@@ -950,7 +1206,11 @@ function AdminDashboard() {
             <button
               key={t}
               type="button"
-              onClick={() => setTab(t)}
+              aria-pressed={tab === t}
+              onClick={() => {
+                setPerson('');
+                setTab(t);
+              }}
               className={`rounded-lg px-4 py-2.5 font-mono text-sm transition ${
                 tab === t
                   ? 'bg-white/10 font-bold text-white'
@@ -958,11 +1218,19 @@ function AdminDashboard() {
               }`}
             >
               {t}
+              {t === 'Reports' && openReports}
             </button>
           ))}
         </div>
         <SegmentedRule variant="cool" />
       </div>
+
+      {venues.length >= VENUE_LIMIT && LIVE_DATA_TABS.includes(tab) && (
+        <p className="font-mono text-sm text-brand-orange">
+          Only {fmtNum(VENUE_LIMIT)} venues are loaded, so lists and totals here
+          are not complete.
+        </p>
+      )}
 
       {!ready && LIVE_DATA_TABS.includes(tab) ? (
         <div className="flex items-center justify-center py-24">
@@ -972,6 +1240,7 @@ function AdminDashboard() {
         <>
           {tab === 'Overview' && (
             <OverviewTab
+              venues={venues}
               stats={stats}
               usage={usage}
               districtCache={districtCache}
@@ -979,13 +1248,28 @@ function AdminDashboard() {
             />
           )}
           {tab === 'Venues & Owners' && (
-            <DirectoryTab venues={venues} users={users} />
+            <DirectoryTab
+              venues={venues}
+              person={person}
+              onOpenPerson={setPerson}
+            />
           )}
-          {tab === 'Reports' && <ReportsTab />}
+          {tab === 'Reports' && (
+            <ReportsTab
+              reports={reports}
+              capped={reportsCapped}
+              failed={reportsFailed}
+              onOpenPerson={(uid) => {
+                setPerson(uid);
+                setTab('Venues & Owners');
+              }}
+            />
+          )}
           {tab === 'Revenue & Expenses' && <RevenueExpensesTab />}
           {tab === 'Predict Revenue' && <PredictRevenueTab />}
           {tab === 'Vouchers' && <VouchersTab />}
           {tab === 'Border Studio' && <BorderStudioTab />}
+          {tab === 'History' && <HistoryTab />}
         </>
       )}
     </PageShell>

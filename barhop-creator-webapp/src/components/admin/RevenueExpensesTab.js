@@ -451,6 +451,13 @@ function RevenueExpensesTab() {
         </div>
       )}
 
+      {data.truncated && (
+        <p className="font-mono text-sm text-brand-orange">
+          Paystack holds more records than this page reads, so the real income
+          is higher than shown.
+        </p>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <SourceBadge name="Paystack" status={data.sources?.paystack} />
         <SourceBadge

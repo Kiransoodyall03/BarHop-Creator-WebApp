@@ -8,7 +8,7 @@ import {
   SegmentedRule,
   marketingButton,
 } from '../components/ui/Marketing';
-import { PLANS } from '../data/plans';
+import { VISIBLE_PLANS } from '../data/plans';
 import { PLATFORM_LEGAL, SUPPORT_EMAIL } from '../data/platform';
 
 // The PUBLIC pricing page at /pricing — no login, no verification gate.
@@ -30,11 +30,11 @@ const FAQS = [
   },
   {
     q: 'Is there a setup fee?',
-    a: 'No. There are no setup fees, no per-seat charges and no hidden platform fees. Staff logins are unlimited on every tier.',
+    a: 'No. There are no setup fees, no per-seat charges and no hidden platform fees.',
   },
   {
     q: 'How quickly does my venue go live?',
-    a: 'Immediately. Your dashboard is provisioned and your venue card enters the consumer swipe stack the moment payment is authorised — and always within 24 hours.',
+    a: 'Your plan features unlock as soon as you pay, and always within 24 hours. BarHop checks each new venue, and your card goes live once we have approved it.',
   },
   {
     q: 'What happens if I cancel?',
@@ -127,7 +127,7 @@ function Pricing() {
             <GradientLine variant="warm">Grow your venue.</GradientLine>
           </h1>
           <p className="font-mono text-base leading-relaxed text-brand-muted sm:text-lg">
-            Three tiers, in South African Rand, that scale with your venue.
+            Two plans, in South African Rand, that scale with your venue.
             Cancel whenever you like — no lock-in, no loopholes.
           </p>
           <SegmentedRule variant="cool" />
@@ -159,8 +159,8 @@ function Pricing() {
           </div>
         </div>
 
-        <div className="mt-12 grid grid-cols-1 gap-6 pt-4 lg:grid-cols-3 lg:items-center">
-          {PLANS.map((plan) => (
+        <div className="mx-auto mt-12 grid max-w-4xl grid-cols-1 gap-6 pt-4 lg:grid-cols-2 lg:items-center">
+          {VISIBLE_PLANS.map((plan) => (
             <PriceCard key={plan.key} plan={plan} isAnnual={isAnnual} />
           ))}
         </div>

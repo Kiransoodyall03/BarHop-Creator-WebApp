@@ -34,11 +34,13 @@ import {
 import { useError } from '../context/ErrorContext';
 import {
   hasTierAccess,
+  higherTier,
   TIER_LABELS,
   useSubscription,
 } from '../hooks/useSubscription';
 import { cardBorderSwatchStyle, selectableCardBorders } from '../data/cardBorders';
 import { useBorderCatalog } from '../context/BorderCatalogContext';
+import { SUPPORT_EMAIL } from '../data/platform';
 
 const stepTitleClass =
   'font-display text-2xl font-bold tracking-tight text-white sm:text-3xl';
@@ -53,8 +55,14 @@ const EMPTY_HOURS = {
   sunday: { open: '', close: '', closed: false },
 };
 
+// The app shows a day without both times as unknown.
+const dayIsSet = (day) => Boolean(day.closed || (day.open && day.close));
+
+const supportMailto = (subject) =>
+  `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}`;
+
 const EMPTY_VENUE = {
-  placeId: '', // Foursquare fsq_place_id — set once ownership is confirmed
+  placeId: '', // Foursquare fsq_place_id — set once the listing is matched
   // Captured from the same Foursquare result as placeId. null (not 0) when
   // unknown — the consumer app tests `typeof === 'number'`, so a 0 would read
   // as the Gulf of Guinea rather than as "no pin".
@@ -81,6 +89,7 @@ const EMPTY_VENUE = {
   coverCharge: '',
   musicGenres: [],
   dietaryOptions: [],
+  // No editor while the app does not show offers; saved values pass through.
   offers: [],
 };
 
@@ -109,7 +118,7 @@ const venueToForm = (v) => ({
     tiktok: '',
     ...(v.socialLinks || {}),
   },
-  hours: v.hours && Object.keys(v.hours).length > 0 ? v.hours : EMPTY_HOURS,
+  hours: { ...EMPTY_HOURS, ...v.hours },
   dressCode: v.dressCode || '',
   // Kept as a string in form state so the input can be genuinely empty;
   // 0 is a meaningful value here (free entry), not a blank.
@@ -131,19 +140,23 @@ function CreateVenue() {
   const [venueId, setVenueId] = useState(params.id || null);
   const isEdit = Boolean(venueId);
 
-  // Tier comes from the owner's existing venue (first-time creators
-  // have none → trial → premium styling stays locked).
-  const { activeVenue } = useOutletContext() || {};
-  const {
-    tier,
-    customBorders,
-    offers: offersUnlocked,
-    videoUploads,
-  } = useSubscription(activeVenue && activeVenue.subscriptionTier);
+  // The saved card being edited; null while creating a new one.
+  const [savedVenue, setSavedVenue] = useState(null);
+  const isLive = savedVenue?.published === true;
+  // After approval only support can change which place this card is.
+  const identityLocked = savedVenue?.verified === true;
+
+  // The owner's plan, or this venue's own tier when that is higher.
+  const { ownerTier } = useOutletContext() || {};
+  const { tier, customBorders, videoUploads } = useSubscription(
+    higherTier(ownerTier, savedVenue?.subscriptionTier)
+  );
 
   const [currentStep, setCurrentStep] = useState(1);
   const [saving, setSaving] = useState(false);
   const [loadingVenue, setLoadingVenue] = useState(Boolean(params.id));
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   // The card's images, in display order. Existing images carry a Cloudinary
   // `url` only; newly-picked ones also carry the `file` awaiting upload. A
@@ -168,6 +181,7 @@ function CreateVenue() {
         const venue = await getVenueById(params.id);
         if (!alive) return;
         if (venue) {
+          setSavedVenue(venue);
           setVenueData(venueToForm(venue));
           setImages((venue.images || []).map((url) => ({ url })));
           setVideo(venue.video ? { url: venue.video } : null);
@@ -176,7 +190,8 @@ function CreateVenue() {
           setVenueId(null);
         }
       } catch (error) {
-        showError('Failed to load this card for editing.');
+        // No form after a failed read: saving a blank one would erase the card.
+        if (alive) setLoadFailed(true);
       } finally {
         if (alive) setLoadingVenue(false);
       }
@@ -184,7 +199,13 @@ function CreateVenue() {
     return () => {
       alive = false;
     };
-  }, [params.id, showError]);
+  }, [params.id, showError, loadAttempt]);
+
+  const retryLoad = () => {
+    setLoadFailed(false);
+    setLoadingVenue(true);
+    setLoadAttempt((n) => n + 1);
+  };
 
   const updateVenueData = (field, value) => {
     setVenueData((prev) => ({
@@ -211,9 +232,27 @@ function CreateVenue() {
   // is just an unpublished venue, so both write the same doc — `strict`
   // only decides how much we validate first and where we go afterwards.
   const persistVenue = async ({ strict }) => {
+    const coverCharge =
+      venueData.coverCharge === '' ? null : Number(venueData.coverCharge);
+    if (coverCharge !== null && !(coverCharge >= 0)) {
+      showError('Cover charge must be 0 or more.');
+      return;
+    }
     if (strict) {
-      if (!venueData.placeId) {
-        showError('Confirm your venue on Foursquare in Step 1 to launch.');
+      // An owner can't fix the listing of an approved venue, so don't ask.
+      if (!identityLocked && !venueData.placeId) {
+        showError('Match your venue on Foursquare in Step 1 first.');
+        setCurrentStep(1);
+        return;
+      }
+      if (
+        !identityLocked &&
+        (typeof venueData.latitude !== 'number' ||
+          typeof venueData.longitude !== 'number')
+      ) {
+        showError(
+          'This Foursquare listing has no map location, so guests would not see your card. Pick another listing or email support.'
+        );
         setCurrentStep(1);
         return;
       }
@@ -232,6 +271,13 @@ function CreateVenue() {
         showError('Please upload at least one image.');
         return;
       }
+      if (!Object.values(venueData.hours).every(dayIsSet)) {
+        showError(
+          'Add an opening and closing time for each day, or tick Closed.'
+        );
+        setCurrentStep(4);
+        return;
+      }
     } else if (!venueData.title.trim()) {
       showError('Add a venue name before saving a draft.');
       return;
@@ -240,8 +286,9 @@ function CreateVenue() {
     setSaving(true);
     try {
       const corePayload = {
-        placeId: venueData.placeId,
-        name: venueData.title,
+        ...(identityLocked
+          ? {}
+          : { placeId: venueData.placeId, name: venueData.title }),
         // First selection doubles as the primary category (the consumer
         // app still reads the singular field).
         category: venueData.categories[0] || '',
@@ -257,17 +304,13 @@ function CreateVenue() {
         musicGenres: venueData.musicGenres,
         dietaryOptions: venueData.dietaryOptions,
         offers: venueData.offers,
-        // Written only when real. The consumer app's coordinate resolver and
-        // its cover-charge filter both test `typeof === 'number'`, so writing
-        // null would read as "no value" anyway — but it would also overwrite a
-        // good pin from a previous save with an empty one.
+        // null removes a saved cover charge.
+        coverCharge,
+        // Written only when real: null would overwrite a good pin from a
+        // previous save with an empty one.
         ...(typeof venueData.latitude === 'number' &&
         typeof venueData.longitude === 'number'
           ? { latitude: venueData.latitude, longitude: venueData.longitude }
-          : {}),
-        ...(venueData.coverCharge !== '' &&
-        Number.isFinite(Number(venueData.coverCharge))
-          ? { coverCharge: Number(venueData.coverCharge) }
           : {}),
       };
 
@@ -297,10 +340,17 @@ function CreateVenue() {
       setVideo(finalVideo ? { url: finalVideo } : null);
 
       if (strict) {
-        showSuccess(
-          isEdit ? 'Venue updated successfully!' : 'Venue created successfully!'
-        );
-        navigate('/dashboard');
+        if (!hasTierAccess(tier, 'starter')) {
+          showSuccess('Venue saved. Next, choose a plan to put it on the app.');
+          navigate('/plans');
+        } else {
+          showSuccess(
+            isEdit
+              ? 'Venue updated successfully!'
+              : 'Venue created. It goes live once BarHop approves it.'
+          );
+          navigate('/dashboard');
+        }
       } else {
         showSuccess('Draft saved.');
         // Put the new id in the URL so this becomes a resumable edit and
@@ -319,10 +369,8 @@ function CreateVenue() {
   };
 
   const goToNextStep = () => {
-    if (currentStep === 1 && !venueData.placeId) {
-      showError(
-        'Find and select your venue on Foursquare to confirm ownership.'
-      );
+    if (currentStep === 1 && !identityLocked && !venueData.placeId) {
+      showError('Find and select your venue on Foursquare to continue.');
       return;
     }
     if (currentStep < 4) setCurrentStep((prev) => prev + 1);
@@ -337,6 +385,26 @@ function CreateVenue() {
       <div className="flex min-h-screen flex-1 flex-col items-center justify-center gap-4 bg-brand-ink p-12">
         <BrandSpinner />
         <p className="font-mono text-sm text-white/70">Loading your card…</p>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div
+        role="alert"
+        className="flex min-h-screen flex-1 flex-col items-center justify-center gap-4 bg-brand-ink p-12"
+      >
+        <p className="font-mono text-sm text-white/70">
+          We could not load this card. Check your connection and try again.
+        </p>
+        <button
+          type="button"
+          className={brandButton('primary', 'md')}
+          onClick={retryLoad}
+        >
+          Try again
+        </button>
       </div>
     );
   }
@@ -387,19 +455,24 @@ function CreateVenue() {
                 />
               ))}
             </div>
-            <button
-              type="button"
-              className={brandButton('outline', 'sm', 'shrink-0')}
-              onClick={() => persistVenue({ strict: false })}
-              disabled={saving}
-            >
-              Save Draft
-            </button>
+            {/* A live card has no draft: every save shows in the app at once,
+                so it always gets the full checks. */}
+            {!(isLive && currentStep === 4) && (
+              <button
+                type="button"
+                className={brandButton('outline', 'sm', 'shrink-0')}
+                onClick={() => persistVenue({ strict: isLive })}
+                disabled={saving}
+              >
+                {isLive ? 'Save Changes' : 'Save Draft'}
+              </button>
+            )}
           </div>
 
           {currentStep === 1 && (
             <Step1Identity
               venueData={venueData}
+              locked={identityLocked}
               updateVenueData={updateVenueData}
             />
           )}
@@ -416,6 +489,7 @@ function CreateVenue() {
               video={video}
               setVideo={setVideo}
               videoUnlocked={videoUploads}
+              tier={tier}
             />
           )}
           {currentStep === 4 && (
@@ -424,7 +498,6 @@ function CreateVenue() {
               updateVenueData={updateVenueData}
               customBorders={customBorders}
               tier={tier}
-              offersUnlocked={offersUnlocked}
             />
           )}
 
@@ -471,7 +544,7 @@ function CreateVenue() {
 
 // --- STEPS COMPONENTS ---
 
-function Step1Identity({ venueData, updateVenueData }) {
+function Step1Identity({ venueData, updateVenueData, locked }) {
   const [query, setQuery] = useState(venueData.title || '');
   const [area, setArea] = useState('');
   const [results, setResults] = useState([]);
@@ -483,6 +556,11 @@ function Step1Identity({ venueData, updateVenueData }) {
       setSearchError('Enter your venue name to search.');
       return;
     }
+    // Without an area the search falls back to Johannesburg.
+    if (!area.trim()) {
+      setSearchError('Enter the suburb or city to search in.');
+      return;
+    }
     setSearching(true);
     setSearchError('');
     try {
@@ -492,10 +570,14 @@ function Step1Identity({ venueData, updateVenueData }) {
       });
       setResults(found);
       if (found.length === 0) {
-        setSearchError('No matches. Try adding the suburb or city.');
+        setSearchError('No matches. Check the spelling or try a nearby suburb.');
       }
     } catch (err) {
-      setSearchError('Place search is unavailable right now. Try again.');
+      setSearchError(
+        err.code === 'functions/resource-exhausted'
+          ? err.message
+          : 'Place search is unavailable right now. Try again.'
+      );
     } finally {
       setSearching(false);
     }
@@ -510,14 +592,12 @@ function Step1Identity({ venueData, updateVenueData }) {
     // (functions/index.js), so there is nothing to unpick here. Without them
     // the consumer app falls back to a deterministic dummy pin ~3 km around
     // the JHB CBD, which is what its distance filter would then be filtering
-    // on. Stored only when both are real numbers; a partial pair is no pin.
-    if (
-      typeof place.latitude === 'number' &&
-      typeof place.longitude === 'number'
-    ) {
-      updateVenueData('latitude', place.latitude);
-      updateVenueData('longitude', place.longitude);
-    }
+    // on. Stored only when both are real numbers; a partial pair is no pin,
+    // and must not leave an earlier place's pin behind.
+    const hasPin =
+      typeof place.latitude === 'number' && typeof place.longitude === 'number';
+    updateVenueData('latitude', hasPin ? place.latitude : null);
+    updateVenueData('longitude', hasPin ? place.longitude : null);
     setResults([]);
   };
 
@@ -533,7 +613,7 @@ function Step1Identity({ venueData, updateVenueData }) {
     <div className="flex flex-col gap-4">
       <h1 className={stepTitleClass}>Venue Identity &amp; Contact</h1>
 
-      {venueData.placeId ? (
+      {venueData.placeId || locked ? (
         <div
           className={`${WELL} flex items-start justify-between gap-3 border-brand-green/40`}
         >
@@ -544,41 +624,58 @@ function Step1Identity({ venueData, updateVenueData }) {
             />
             <div>
               <p className="font-mono text-sm font-bold text-white">
-                Ownership confirmed on Foursquare
+                {locked ? 'Approved by BarHop' : 'Listing matched on Foursquare'}
               </p>
               <p className="font-mono text-sm text-white/60">
                 {venueData.title}
               </p>
+              {locked && (
+                <p className="mt-1 font-mono text-xs text-white/55">
+                  The name and listing can no longer be changed here.{' '}
+                  <a
+                    href={supportMailto(`Change venue: ${venueData.title}`)}
+                    className="font-bold text-brand-orange hover:underline"
+                  >
+                    Email support
+                  </a>{' '}
+                  to change them.
+                </p>
+              )}
             </div>
           </div>
-          <button
-            type="button"
-            className="font-mono text-sm font-bold text-brand-orange hover:underline"
-            onClick={clearPlace}
-          >
-            Change
-          </button>
+          {!locked && (
+            <button
+              type="button"
+              className="font-mono text-sm font-bold text-brand-orange hover:underline"
+              onClick={clearPlace}
+            >
+              Change
+            </button>
+          )}
         </div>
       ) : (
         <div className={`${WELL} flex flex-col gap-3`}>
           <div>
             <p className="font-mono text-sm font-bold text-white">
-              Find your venue to confirm ownership
+              Find your venue&apos;s listing
             </p>
             <p className="font-mono text-xs text-white/55">
               We match your Foursquare listing so your card links to the
-              consumer app. Required to launch.
+              app. BarHop checks each venue before it goes live.
             </p>
           </div>
           <BrandInput
             type="text"
             placeholder="Search by name (e.g. The Living Room)"
+            aria-label="Venue name to search for"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <BrandInput
             type="text"
             placeholder="Suburb / city (e.g. Maboneng, Johannesburg)"
+            aria-label="Suburb or city"
+            required
             value={area}
             onChange={(e) => setArea(e.target.value)}
           />
@@ -594,6 +691,13 @@ function Step1Identity({ venueData, updateVenueData }) {
           {searchError && (
             <p className="font-mono text-sm text-brand-pink">{searchError}</p>
           )}
+
+          <a
+            href={supportMailto('My venue is not listed on Foursquare')}
+            className="self-start font-mono text-sm font-bold text-brand-orange hover:underline"
+          >
+            My venue isn&apos;t listed
+          </a>
 
           {results.length > 0 && (
             <ul className="flex flex-col gap-2">
@@ -623,6 +727,8 @@ function Step1Identity({ venueData, updateVenueData }) {
       <BrandInput
         type="text"
         placeholder="Venue Name"
+        aria-label="Venue name"
+        disabled={locked}
         value={venueData.title}
         onChange={(e) => updateVenueData('title', e.target.value)}
       />
@@ -725,7 +831,14 @@ function Step2Category({ venueData, updateVenueData }) {
 // get an object URL just for the thumbnail; the File rides along until a
 // save uploads it. Existing images already carry their Cloudinary url, so
 // editing a card no longer starts from an empty gallery.
-function Step3Images({ images, setImages, video, setVideo, videoUnlocked }) {
+function Step3Images({
+  images,
+  setImages,
+  video,
+  setVideo,
+  videoUnlocked,
+  tier,
+}) {
   const [uploadError, setUploadError] = useState('');
 
   const handleImageUpload = (e) => {
@@ -812,6 +925,7 @@ function Step3Images({ images, setImages, video, setVideo, videoUnlocked }) {
             variant="compact"
             requiredTier="pro"
             featureName="Venue Video"
+            tier={tier || 'trial'}
           >
             <VideoUploader video={video} setVideo={() => {}} />
           </FeatureLocked>
@@ -922,18 +1036,6 @@ const DIETARY_OPTIONS = [
   'pescatarian',
 ];
 
-const DAYS_OF_WEEK = [
-  { value: 1, label: 'Mon' },
-  { value: 2, label: 'Tue' },
-  { value: 3, label: 'Wed' },
-  { value: 4, label: 'Thu' },
-  { value: 5, label: 'Fri' },
-  { value: 6, label: 'Sat' },
-  { value: 0, label: 'Sun' },
-];
-
-const MAX_OFFER_TITLE = 40;
-
 // Uncapped multi-select chip row, styled to match the category grid in step 2.
 function ChipMultiSelect({ options, selected, onChange, testIdPrefix }) {
   const toggle = (value) =>
@@ -968,180 +1070,69 @@ function ChipMultiSelect({ options, selected, onChange, testIdPrefix }) {
   );
 }
 
-// Time-boxed promos rendered on the swipe card. The consumer app filters them
-// client-side on `active && (validUntil ?? ∞) > now && daysOfWeek ∋ today`, so
-// an expired offer never needs a scheduled function to retire it — but it does
-// need the owner to be able to set the window, which is what this editor is.
-function OffersEditor({ offers, onChange }) {
-  const [draft, setDraft] = useState({
-    title: '',
-    description: '',
-    validUntil: '',
-    daysOfWeek: [],
-  });
+// Seven day rows in the shape the consumer app reads. A close at or before the
+// open is allowed: the app reads it as closing after midnight.
+function HoursEditor({ hours, onChange }) {
+  const setDay = (day, patch) =>
+    onChange({ ...hours, [day]: { ...hours[day], ...patch } });
 
-  const addOffer = () => {
-    const title = draft.title.trim();
-    if (!title) return;
-    onChange([
-      ...offers,
-      {
-        // Stable client id — the app keys its offer list on this, and a
-        // Firestore array has no document ids of its own.
-        id: `offer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        title: title.slice(0, MAX_OFFER_TITLE),
-        ...(draft.description.trim()
-          ? { description: draft.description.trim() }
-          : {}),
-        ...(draft.validUntil
-          ? { validUntil: new Date(`${draft.validUntil}T23:59:59`) }
-          : {}),
-        ...(draft.daysOfWeek.length ? { daysOfWeek: draft.daysOfWeek } : {}),
-        active: true,
-      },
-    ]);
-    setDraft({ title: '', description: '', validUntil: '', daysOfWeek: [] });
-  };
-
-  const toggleDay = (day) =>
-    setDraft((d) => ({
-      ...d,
-      daysOfWeek: d.daysOfWeek.includes(day)
-        ? d.daysOfWeek.filter((x) => x !== day)
-        : [...d.daysOfWeek, day],
-    }));
-
-  const removeOffer = (id) => onChange(offers.filter((o) => o.id !== id));
-
-  const toggleActive = (id) =>
+  const copyMonday = () =>
     onChange(
-      offers.map((o) => (o.id === id ? { ...o, active: !o.active } : o))
+      Object.fromEntries(
+        Object.keys(hours).map((day) => [day, { ...hours.monday }])
+      )
     );
 
   return (
-    <div className="flex flex-col gap-4">
-      {offers.length > 0 && (
-        <ul className="flex flex-col gap-2" data-testid="offers-list">
-          {offers.map((offer) => (
-            <li
-              key={offer.id}
-              data-testid={`offer-${offer.id}`}
-              className={`${WELL} flex items-start justify-between gap-3`}
-            >
-              <div className="min-w-0">
-                <p
-                  className={`font-mono text-sm font-bold ${
-                    offer.active === false
-                      ? 'text-white/40 line-through'
-                      : 'text-white'
-                  }`}
-                >
-                  {offer.title}
-                </p>
-                {offer.description && (
-                  <p className="font-mono text-xs text-white/55">
-                    {offer.description}
-                  </p>
-                )}
-                {offer.daysOfWeek && offer.daysOfWeek.length > 0 && (
-                  <p className="mt-1 font-mono text-xs text-white/45">
-                    {DAYS_OF_WEEK.filter((d) =>
-                      offer.daysOfWeek.includes(d.value)
-                    )
-                      .map((d) => d.label)
-                      .join(', ')}
-                  </p>
-                )}
-              </div>
-              <div className="flex shrink-0 gap-1">
-                <button
-                  type="button"
-                  onClick={() => toggleActive(offer.id)}
-                  data-testid={`offer-toggle-${offer.id}`}
-                  className="rounded px-2 py-1 font-mono text-xs text-white/55 transition hover:bg-white/10 hover:text-white"
-                >
-                  {offer.active === false ? 'Enable' : 'Pause'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeOffer(offer.id)}
-                  aria-label={`Remove ${offer.title}`}
-                  data-testid={`offer-remove-${offer.id}`}
-                  className="rounded p-1.5 text-white/45 transition hover:bg-brand-pink/15 hover:text-brand-pink"
-                >
-                  <XMarkIcon className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className={`${WELL} flex flex-col gap-3`}>
-        <BrandInput
-          type="text"
-          maxLength={MAX_OFFER_TITLE}
-          placeholder="Offer title, e.g. 2-for-1 cocktails"
-          data-testid="offer-title-input"
-          value={draft.title}
-          onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
-        />
-        <BrandInput
-          type="text"
-          placeholder="Detail (optional) — shown when a guest opens your card"
-          data-testid="offer-description-input"
-          value={draft.description}
-          onChange={(e) =>
-            setDraft((d) => ({ ...d, description: e.target.value }))
-          }
-        />
-        <div className="flex flex-col gap-2">
-          <BrandLabel>Runs on (optional — blank means every day)</BrandLabel>
-          <div className="flex flex-wrap gap-2">
-            {DAYS_OF_WEEK.map((day) => (
-              <button
-                key={day.value}
-                type="button"
-                aria-pressed={draft.daysOfWeek.includes(day.value)}
-                data-testid={`offer-day-${day.value}`}
-                onClick={() => toggleDay(day.value)}
-                className={`rounded-full border px-3 py-1.5 font-mono text-xs transition ${
-                  draft.daysOfWeek.includes(day.value)
-                    ? 'border-transparent bg-brand-warm font-bold text-white'
-                    : 'border-white/20 bg-white/[0.06] text-white/70 hover:border-white/45'
-                }`}
-              >
-                {day.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="flex flex-col gap-2">
-          <BrandLabel htmlFor="offer-valid-until">
-            Runs until (optional)
-          </BrandLabel>
+    <fieldset className="flex flex-col gap-3">
+      <legend className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-white/50">
+        Opening Hours:
+      </legend>
+      <p className="font-mono text-xs text-white/50">
+        Closing after midnight is fine, for example 20:00 to 02:00.
+      </p>
+      {Object.entries(hours).map(([day, value]) => (
+        <div key={day} className="flex flex-wrap items-center gap-3">
+          <span className="w-24 font-mono text-sm capitalize text-white/85">
+            {day}
+          </span>
           <BrandInput
-            id="offer-valid-until"
-            type="date"
-            data-testid="offer-valid-until"
-            value={draft.validUntil}
-            onChange={(e) =>
-              setDraft((d) => ({ ...d, validUntil: e.target.value }))
-            }
+            type="time"
+            className="!w-32"
+            aria-label={`${day} opening time`}
+            value={value.open || ''}
+            disabled={Boolean(value.closed)}
+            onChange={(e) => setDay(day, { open: e.target.value })}
           />
+          <BrandInput
+            type="time"
+            className="!w-32"
+            aria-label={`${day} closing time`}
+            value={value.close || ''}
+            disabled={Boolean(value.closed)}
+            onChange={(e) => setDay(day, { close: e.target.value })}
+          />
+          <label className="flex items-center gap-2 font-mono text-sm text-white/70">
+            <input
+              type="checkbox"
+              aria-label={`${day} closed`}
+              className="h-4 w-4 accent-brand-orange"
+              checked={Boolean(value.closed)}
+              onChange={(e) => setDay(day, { closed: e.target.checked })}
+            />
+            Closed
+          </label>
         </div>
-        <button
-          type="button"
-          onClick={addOffer}
-          disabled={!draft.title.trim()}
-          data-testid="offer-add"
-          className={brandButton('outline', 'sm', 'self-start')}
-        >
-          <PlusIcon className="h-4 w-4" aria-hidden="true" />
-          Add Offer
-        </button>
-      </div>
-    </div>
+      ))}
+      <button
+        type="button"
+        onClick={copyMonday}
+        disabled={!dayIsSet(hours.monday)}
+        className={brandButton('outline', 'sm', 'self-start')}
+      >
+        Copy Monday to all days
+      </button>
+    </fieldset>
   );
 }
 
@@ -1204,7 +1195,6 @@ function Step4Operations({
   updateVenueData,
   customBorders,
   tier,
-  offersUnlocked,
 }) {
   const handleSocialChange = (platform, value) => {
     updateVenueData('socialLinks', {
@@ -1318,24 +1308,6 @@ function Step4Operations({
       </div>
 
       <div className="flex flex-col gap-2 pt-2">
-        <BrandLabel>Offers &amp; Promos:</BrandLabel>
-        {offersUnlocked ? (
-          <OffersEditor
-            offers={venueData.offers}
-            onChange={(next) => updateVenueData('offers', next)}
-          />
-        ) : (
-          <FeatureLocked
-            variant="compact"
-            requiredTier="pro"
-            featureName="Venue Offers"
-          >
-            <OffersEditor offers={venueData.offers} onChange={() => {}} />
-          </FeatureLocked>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-2 pt-2">
         <BrandLabel>Premium Card Styling:</BrandLabel>
         {customBorders ? (
           <BorderStyleGrid
@@ -1348,6 +1320,7 @@ function Step4Operations({
             variant="compact"
             requiredTier="pro"
             featureName="Premium Card Styling"
+            tier={tier || 'trial'}
           >
             <BorderStyleGrid
               venueData={venueData}
@@ -1358,12 +1331,10 @@ function Step4Operations({
         )}
       </div>
 
-      <div className="flex flex-col gap-2">
-        <BrandLabel>Hours (Configure in Dashboard Settings later):</BrandLabel>
-        <p className="font-mono text-sm text-white/55">
-          Detailed daily hours can be configured post-launch.
-        </p>
-      </div>
+      <HoursEditor
+        hours={venueData.hours}
+        onChange={(next) => updateVenueData('hours', next)}
+      />
     </div>
   );
 }

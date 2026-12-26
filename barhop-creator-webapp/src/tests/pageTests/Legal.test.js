@@ -167,12 +167,12 @@ describe('Refund policy', () => {
 });
 
 describe('Public pricing page', () => {
-  it('shows all three tiers with ZAR prices as text', () => {
+  it('shows the plans on sale with ZAR prices as text', () => {
     render(<Pricing />);
 
     expect(screen.getByTestId('public-plan-starter')).toBeInTheDocument();
     expect(screen.getByTestId('public-plan-pro')).toBeInTheDocument();
-    expect(screen.getByTestId('public-plan-enterprise')).toBeInTheDocument();
+    expect(screen.queryByTestId('public-plan-enterprise')).toBeNull();
 
     // Annual is the default view.
     expect(screen.getByTestId('public-billing-annual')).toHaveAttribute(
@@ -181,9 +181,6 @@ describe('Public pricing page', () => {
     );
     expect(screen.getByTestId('public-price-starter')).toHaveTextContent('R414');
     expect(screen.getByTestId('public-price-pro')).toHaveTextContent('R1,248');
-    expect(screen.getByTestId('public-price-enterprise')).toHaveTextContent(
-      'R2,914'
-    );
     expect(screen.getByText(/R4,970\/yr/)).toBeInTheDocument();
   });
 
@@ -194,9 +191,6 @@ describe('Public pricing page', () => {
 
     expect(screen.getByTestId('public-price-starter')).toHaveTextContent('R497');
     expect(screen.getByTestId('public-price-pro')).toHaveTextContent('R1,497');
-    expect(screen.getByTestId('public-price-enterprise')).toHaveTextContent(
-      'R3,497'
-    );
   });
 
   it('states that BarHop is not a VAT vendor', () => {
@@ -210,7 +204,7 @@ describe('Public pricing page', () => {
   it('points every tier CTA at registration', () => {
     render(<Pricing />);
 
-    ['starter', 'pro', 'enterprise'].forEach((tier) => {
+    ['starter', 'pro'].forEach((tier) => {
       expect(screen.getByTestId(`public-plan-cta-${tier}`)).toHaveAttribute(
         'href',
         '/register'

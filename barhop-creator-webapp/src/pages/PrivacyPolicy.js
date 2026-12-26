@@ -110,6 +110,12 @@ function PrivacyPolicy() {
             optional. Any signed-in BarHop user can see it, the same way they
             can see your name.
           </Item>
+          <Item term="Gender and dietary choices">
+            optional. If you add them, we save them to your profile. We use your
+            dietary choices to filter venues. Choices such as halal or kosher can
+            suggest a religious belief, so add them only if you are happy for us
+            to store them.
+          </Item>
           <Item term="Swipes and likes">
             the venues you like or pass on, plus how you use each card (for
             example how long you look at it, or whether you open its details).
@@ -169,7 +175,8 @@ function PrivacyPolicy() {
           </Item>
           <Item term="Subscriptions">
             whether you have BarHop Pro and when it renews or ends. Payments are
-            handled by Google Play. We never see your card details.
+            handled by Google Play on Android and by Apple on iPhone. We never
+            see your card details.
           </Item>
           <Item term="Identity verification (when available)">
             if you choose to verify your identity, your ID document and a
@@ -310,7 +317,7 @@ function PrivacyPolicy() {
           <Item>send the push notifications you have left turned on;</Item>
           <Item>show ads in the free version of the app;</Item>
           <Item>
-            process bookings, reservations, deposits and subscription payments,
+            process bookings, reservations and subscription payments,
             and send related confirmations and invoices;
           </Item>
           <Item>
@@ -350,7 +357,7 @@ function PrivacyPolicy() {
             location access (including background location for automatic
             nights), push notifications, friend sharing, marketing
             communications, identity verification, and optional profile
-            details. You may withdraw consent at any time.
+            details, including gender and dietary choices. You may withdraw consent at any time.
           </Item>
           <Item term="Explicit consent (special personal information)">
             syncing your inferred LGBTQ+ venue interest, under section 27 of
@@ -428,7 +435,11 @@ function PrivacyPolicy() {
             advertising ID.
           </Item>
           <Item term="Google Play Billing">
-            payment for consumer subscriptions. Google handles your card
+            payment for consumer subscriptions on Android. Google handles your card
+            details; we never see them.
+          </Item>
+          <Item term="Apple In-App Purchase">
+            payment for consumer subscriptions on iPhone. Apple handles your card
             details; we never see them.
           </Item>
           <Item term="Expo">
@@ -608,8 +619,9 @@ function PrivacyPolicy() {
         </p>
         <Callout title="Deleting your BarHop app account">
           <p>
-            You can delete your account in the app (Profile → Delete account)
-            or on the web at{' '}
+            You can delete your account in the app (Profile → Account Settings
+            → Delete account, or Profile → Delete account in older versions) or
+            on the web at{' '}
             <Link to="/delete-account" className={DOC_LINK}>
               /delete-account
             </Link>
@@ -655,8 +667,8 @@ function PrivacyPolicy() {
         <p>
           Our infrastructure runs on Google Cloud Platform, and some of our
           operators process data on servers outside South Africa. For app
-          users this includes Google (Firebase, AdMob and Play Billing),
-          RevenueCat, Expo, Sentry and, when available, Didit.
+          users this includes Google (Firebase, AdMob and Play Billing), Apple
+          (In-App Purchase), RevenueCat, Expo, Sentry and, when available, Didit.
         </p>
         <p>
           Section 72 of POPIA permits a cross-border transfer where the

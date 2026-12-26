@@ -31,10 +31,14 @@ jest.mock('firebase/firestore', () => ({
   getFirestore: jest.fn(),
   collection: jest.fn(),
   doc: jest.fn(),
+  limit: jest.fn(),
   onSnapshot: jest.fn(),
+  orderBy: jest.fn(),
+  query: jest.fn(),
 }));
 
 jest.mock('../../firebase/adminService', () => ({ getAdminRevenue: jest.fn() }));
+jest.mock('../../firebase/config', () => ({ db: {} }));
 jest.mock('../../firebase/authService', () => ({ logout: jest.fn() }));
 
 // Partial mock: the write paths are stubbed, but voucherStatus stays real so

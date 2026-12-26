@@ -4,6 +4,7 @@ import {
   query,
   orderBy,
   limit,
+  where,
   getDocs,
 } from 'firebase/firestore';
 
@@ -19,8 +20,15 @@ export async function getVenueAnalytics(venueId, days = 30) {
   try {
     const analyticsRef = collection(db, `venues/${venueId}/analytics`);
 
-    // Fetch the most recent logs, ordered by date descending
-    const q = query(analyticsRef, orderBy('date', 'desc'), limit(days));
+    // Most recent first. The app writes these dates, so the filter drops text
+    // and far-future ones, which would push the real days out of the limit.
+    const latest = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    const q = query(
+      analyticsRef,
+      where('date', '<=', latest),
+      orderBy('date', 'desc'),
+      limit(days)
+    );
 
     const snapshot = await getDocs(q);
 

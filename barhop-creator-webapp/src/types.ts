@@ -138,7 +138,7 @@ export interface Venue {
   createdAt: FirestoreTimestamp | Date;
   updatedAt: FirestoreTimestamp | Date;
 
-  // Mirrored from the owner's Paystack verification outcome by
-  // createPaystackSubaccount; gates the manual publish toggle on Preview.
+  // True only after an admin approves the venue; needed before it can publish.
   verified: boolean;
+  suspended?: boolean; // Server-written only; missing means false
 }

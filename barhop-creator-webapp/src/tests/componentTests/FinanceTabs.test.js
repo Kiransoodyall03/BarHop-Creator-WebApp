@@ -135,6 +135,14 @@ describe('Revenue & Expenses tab', () => {
     expect(screen.getByText('R5 400')).toBeInTheDocument();
   });
 
+  it('says when Paystack holds more than was read', async () => {
+    getAdminRevenue.mockResolvedValue({ ...REVENUE, truncated: true });
+    render(<RevenueExpensesTab />);
+    expect(
+      await screen.findByText(/real income is higher/)
+    ).toBeInTheDocument();
+  });
+
   it('reports each data source so a silent zero is never mistaken for no income', async () => {
     getAdminRevenue.mockResolvedValue({
       ...REVENUE,

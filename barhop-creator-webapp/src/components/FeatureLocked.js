@@ -6,7 +6,7 @@ import { brandButton, chipClasses } from './ui/Brand';
 
 // Psychological upsell wrapper: locked features stay visible (FOMO /
 // preview effect) but can't be used. Reads the active venue's tier from
-// the DashboardLayout outlet context.
+// the DashboardLayout outlet context, unless a page passes its own `tier`.
 //
 // variant="overlay" (default): children blurred + inert behind a
 //   centered padlock card with an Upgrade Now CTA.
@@ -18,9 +18,10 @@ function FeatureLocked({
   featureName,
   description,
   variant = 'overlay',
+  tier,
 }) {
   const { activeVenue } = useOutletContext() || {};
-  const currentTier = activeVenue && activeVenue.subscriptionTier;
+  const currentTier = tier ?? (activeVenue && activeVenue.subscriptionTier);
 
   if (hasTierAccess(currentTier, requiredTier)) {
     return children;

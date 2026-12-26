@@ -50,12 +50,13 @@ function PublicRoute({ children }) {
 // /register hosts the whole onboarding wizard, including Paystack
 // business verification, so signed-in-but-unverified owners must be able
 // to reach it — only verified owners are bounced to the dashboard.
-function RegisterRoute({ children }) {
+export function RegisterRoute({ children }) {
   const { currentUser } = useAuth();
-  const { verificationStatus, loading } = useVerification();
+  const { verificationStatus } = useVerification();
   if (currentUser && isAdmin(currentUser))
     return <Navigate to="/admin" replace />;
-  if (currentUser && loading) return <FullScreenSpinner />;
+  // No spinner while the status loads: signing up mid-form would unmount the
+  // form, losing the answers and any bank error.
   if (currentUser && verificationStatus === 'VERIFIED')
     return <Navigate to="/dashboard" replace />;
   return children;

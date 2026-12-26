@@ -123,8 +123,7 @@ function Terms() {
             (“FICA”).
           </Item>
           <Item term="Banking details">
-            verified through our payment partner, Paystack, so that payouts and
-            deposit captures can be routed correctly.
+            verified through our payment partner, Paystack.
           </Item>
           <Item term="Trading legitimacy">
             for licensed premises, we may ask to see a valid provincial liquor
@@ -211,8 +210,9 @@ function Terms() {
         <p>
           Your subscription is delivered digitally. The moment your payment is
           authorised by Paystack, we provision your dashboard, unlock the
-          features of your plan, publish your venue card, and email your
-          invoice. Full details of the delivery timeline and what happens if
+          features of your plan, and email your invoice. Your venue card is
+          published once your plan is paid and we have approved the venue. Full
+          details of the delivery timeline and what happens if
           provisioning fails are set out in the{' '}
           <Link to="/legal#delivery" className={DOC_LINK}>
             delivery and fulfilment policy
@@ -305,9 +305,9 @@ function Terms() {
           <Item>associate drinking with driving or operating machinery.</Item>
         </List>
         <p>
-          BarHop automatically overlays the required responsible-drinking
-          message on media uploaded through the dashboard. Creative you produce
-          or distribute elsewhere remains your responsibility.
+          BarHop does not add the required responsible-drinking message for
+          you. Include it in any photo or video that promotes alcohol before you
+          upload it.
         </p>
         <Callout tone="risk" title="Responsibility for your advertising">
           <p>

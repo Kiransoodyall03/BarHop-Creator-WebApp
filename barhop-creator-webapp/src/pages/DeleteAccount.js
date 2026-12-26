@@ -42,14 +42,18 @@ function DeleteAccount() {
     >
       <Section id="in-app" title="1. Delete in the app">
         <p>
-          Open BarHop, go to <strong>Profile</strong>, scroll to the bottom and
-          tap <strong>Delete account</strong>. Your account is deleted straight
-          away.
+          Open BarHop, go to <strong>Profile</strong>, then{' '}
+          <strong>Account Settings</strong>, and tap{' '}
+          <strong>Delete account</strong>. If your version has no Account
+          Settings, scroll to the bottom of <strong>Profile</strong> and tap{' '}
+          <strong>Delete account</strong> there. Your account is deleted
+          straight away.
         </p>
         <p>
-          If you pay for BarHop Pro, cancel it in Google Play first (Play Store
-          &gt; Payments &amp; subscriptions). Deleting your account does not
-          stop a Google Play subscription.
+          If you pay for BarHop Pro, cancel it first. On Android: Play Store
+          &gt; Payments &amp; subscriptions. On iPhone: Settings &gt; your name
+          &gt; Subscriptions. Deleting your account does not stop the
+          subscription.
         </p>
       </Section>
 
@@ -88,7 +92,7 @@ function DeleteAccount() {
             hold only an anonymous account number.
           </Item>
           <Item>
-            Purchase records Google Play and our payments provider must keep by
+            Purchase records Google Play, Apple and our payments provider must keep by
             law.
           </Item>
         </List>

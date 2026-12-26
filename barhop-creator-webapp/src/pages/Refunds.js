@@ -117,6 +117,12 @@ function Refunds() {
           if you want out early depends on who the customer is.
         </p>
 
+        <SubHeading>If you upgrade during the year</SubHeading>
+        <p>
+          Your new plan starts the day you pay for it, at its full price, and
+          your old plan stops. If you pay yearly, email us before you upgrade.
+        </p>
+
         <SubHeading>If you subscribe as a natural person</SubHeading>
         <p>
           If you trade in your own name as a sole proprietor, section 14 of the
@@ -180,9 +186,9 @@ function Refunds() {
           <p>
             <strong>
               BarHop is provisioned instantly. The moment your payment is
-              authorised we create your workspace, unlock your plan features and
-              publish your venue card into the consumer app — the service has
-              begun.
+              authorised we create your workspace and unlock your plan features
+              — the service has begun. Your venue card goes live once we have
+              approved the venue.
             </strong>
           </p>
           <p>

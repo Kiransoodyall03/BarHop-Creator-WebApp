@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useError } from '../../context/ErrorContext';
 import {
   createVenue,
+  getVenueById,
   uploadVenueImages,
   uploadVenueVideo,
   updateVenue,
@@ -18,10 +19,11 @@ jest.mock('../../context/ErrorContext');
 jest.mock('../../firebase/venueService');
 jest.mock('../../firebase/foursquareService');
 
-// 100% Manual Mock for React Router. useParams returns {} so the wizard
-// starts in create mode (no venue to load).
+// 100% Manual Mock for React Router. mockParams is {} so the wizard starts
+// in create mode (no venue to load); the edit tests give it an id.
+let mockParams = {};
 const mockNavigate = jest.fn();
-// CreateVenue reads the active venue's tier for feature gating. Defaults to no
+// CreateVenue reads the owner's tier for feature gating. Defaults to no
 // venue → trial → every Pro feature renders locked; individual tests reassign
 // this to exercise the unlocked path.
 let mockOutletContext = { activeVenue: null };
@@ -32,7 +34,7 @@ jest.mock(
       return <div>{children}</div>;
     },
     useNavigate: () => mockNavigate,
-    useParams: () => ({}),
+    useParams: () => mockParams,
     useOutletContext: () => mockOutletContext,
     Link: function MockLink({ children, to }) {
       return <a href={to}>{children}</a>;
@@ -80,6 +82,8 @@ describe('CreateVenue Component - B2B Wizard', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockParams = {};
+    mockOutletContext = { activeVenue: null };
     useAuth.mockReturnValue({ currentUser: { uid: 'user123' } });
     useError.mockReturnValue({
       showError: mockShowError,
@@ -113,9 +117,57 @@ describe('CreateVenue Component - B2B Wizard', () => {
     fireEvent.change(screen.getByPlaceholderText(/Search by name/i), {
       target: { value: 'Test Club' },
     });
+    fireEvent.change(screen.getByPlaceholderText(/Suburb \/ city/i), {
+      target: { value: 'Sandton' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /Search Foursquare/i }));
     const result = await screen.findByText('Test Club');
     fireEvent.click(result.closest('button'));
+  };
+
+  // Step 4: Monday 20:00 to 02:00, copied to the whole week.
+  const fillHours = () => {
+    fireEvent.change(screen.getByLabelText('monday opening time'), {
+      target: { value: '20:00' },
+    });
+    fireEvent.change(screen.getByLabelText('monday closing time'), {
+      target: { value: '02:00' },
+    });
+    fireEvent.click(screen.getByText('Copy Monday to all days'));
+  };
+
+  const savedVenue = {
+    id: 'v1',
+    placeId: 'fsq-1',
+    name: 'Neon Nights',
+    address: '1 Main Rd',
+    phone: '555-0000',
+    latitude: -26.1,
+    longitude: 28,
+    categories: ['club'],
+    images: ['https://img/1.jpg'],
+    coverCharge: 150,
+    subscriptionTier: 'starter',
+    published: true,
+    verified: true,
+    hours: Object.fromEntries(
+      [
+        'monday',
+        'tuesday',
+        'wednesday',
+        'thursday',
+        'friday',
+        'saturday',
+        'sunday',
+      ].map((day) => [day, { open: '18:00', close: '02:00', closed: false }])
+    ),
+  };
+
+  const renderEdit = async (overrides = {}) => {
+    mockParams = { id: 'v1' };
+    getVenueById.mockResolvedValue({ ...savedVenue, ...overrides });
+    renderComponent();
+    await screen.findByText(/Venue Identity & Contact/i);
   };
 
   it('renders Step 1 (Identity) initially', () => {
@@ -148,7 +200,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
     fireEvent.click(screen.getByText(/Next/i));
 
     expect(mockShowError).toHaveBeenCalledWith(
-      'Find and select your venue on Foursquare to confirm ownership.'
+      'Find and select your venue on Foursquare to continue.'
     );
     // Still on Step 1.
     expect(screen.getByText(/Venue Identity & Contact/i)).toBeInTheDocument();
@@ -199,6 +251,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
       target: { files: [file] },
     });
     fireEvent.click(screen.getByText(/Next/i));
+    fillHours();
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
     await waitFor(() => {
@@ -257,6 +310,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
       target: { files: [file] },
     });
     fireEvent.click(screen.getByText(/Next/i));
+    fillHours();
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
     await waitFor(() => {
@@ -267,29 +321,24 @@ describe('CreateVenue Component - B2B Wizard', () => {
     });
   });
 
-  it('omits coordinates when the match carries none', async () => {
+  it('saves a match without coordinates as a draft but does not launch it', async () => {
     searchFoursquarePlaces.mockResolvedValue([
       { placeId: 'fsq-1', name: 'Test Club', address: '123 Main St' },
     ]);
     createVenue.mockResolvedValueOnce('new-venue-id');
-    uploadVenueImages.mockResolvedValueOnce(['https://img/1.jpg']);
 
     renderComponent();
-
     await confirmFoursquarePlace();
-    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
-      target: { value: '555-0000' },
-    });
     fireEvent.click(screen.getByText(/Next/i));
-    fireEvent.click(screen.getByText('Club'));
     fireEvent.click(screen.getByText(/Next/i));
-    const file = new File(['x'], 'test.png', { type: 'image/png' });
-    fireEvent.change(document.getElementById('image-upload-0'), {
-      target: { files: [file] },
-    });
     fireEvent.click(screen.getByText(/Next/i));
     fireEvent.click(screen.getByText(/Launch Venue/i));
+    expect(mockShowError).toHaveBeenCalledWith(
+      expect.stringContaining('no map location')
+    );
+    expect(createVenue).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByText('Save Draft'));
     await waitFor(() => expect(createVenue).toHaveBeenCalled());
     const payload = createVenue.mock.calls[0][0];
     expect(payload).not.toHaveProperty('latitude');
@@ -340,6 +389,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
     fireEvent.click(screen.getByTestId('genre-amapiano'));
     fireEvent.click(screen.getByTestId('dietary-halal'));
 
+    fillHours();
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
     await waitFor(() => {
@@ -356,33 +406,16 @@ describe('CreateVenue Component - B2B Wizard', () => {
     });
   });
 
-  // activeVenue is null in these tests → trial tier → Pro features locked.
-  it('locks the offers editor below Pro', async () => {
-    renderComponent();
-    await confirmFoursquarePlace();
-    fireEvent.change(screen.getByPlaceholderText(/Public Phone Number/i), {
-      target: { value: '555-0000' },
-    });
-    fireEvent.click(screen.getByText(/Next/i));
-    fireEvent.click(screen.getByText('Club'));
-    fireEvent.click(screen.getByText(/Next/i));
-    const file = new File(['x'], 'test.png', { type: 'image/png' });
-    fireEvent.change(document.getElementById('image-upload-0'), {
-      target: { files: [file] },
-    });
-    fireEvent.click(screen.getByText(/Next/i));
+  // The app does not show offers yet, so the editor is hidden, but offers an
+  // owner already entered must survive a save.
+  it('hides the offers editor and keeps saved offers', async () => {
+    const offers = [{ id: 'o1', title: '2-for-1', active: true }];
+    await renderEdit({ offers });
 
-    // Step 4 now carries two compact locks — offers and premium styling — so
-    // identify this one by its own upsell line.
-    expect(screen.getByText(/Unlock Venue Offers/)).toBeInTheDocument();
-
-    // The compact lock leaves the editor visible but swallows clicks, so an
-    // added offer must never reach form state.
-    fireEvent.change(screen.getByTestId('offer-title-input'), {
-      target: { value: 'Free shots' },
-    });
-    fireEvent.click(screen.getByTestId('offer-add'));
-    expect(screen.queryByTestId('offers-list')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save Changes'));
+    await waitFor(() => expect(updateVenue).toHaveBeenCalled());
+    expect(updateVenue.mock.calls[0][1].offers).toEqual(offers);
+    expect(screen.queryByTestId('offer-add')).not.toBeInTheDocument();
   });
 
   // The Pro plan sells "Premium Venue Card (7s Video)", so the uploader is
@@ -408,8 +441,8 @@ describe('CreateVenue Component - B2B Wizard', () => {
   });
 
   it('uploads a picked clip and stores its url on the venue', async () => {
-    // Pro venue in the outlet context unlocks the uploader.
-    mockOutletContext = { activeVenue: { subscriptionTier: 'pro' } };
+    // An owner on Pro unlocks the uploader.
+    mockOutletContext = { ownerTier: 'pro' };
     createVenue.mockResolvedValueOnce('new-venue-id');
     uploadVenueImages.mockResolvedValueOnce(['https://img/1.jpg']);
     uploadVenueVideo.mockResolvedValueOnce('https://cdn/clip.mp4');
@@ -435,6 +468,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
     expect(screen.getByTestId('venue-video-preview')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText(/Next/i));
+    fillHours();
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
     await waitFor(() => expect(uploadVenueVideo).toHaveBeenCalled());
@@ -442,11 +476,9 @@ describe('CreateVenue Component - B2B Wizard', () => {
       'new-venue-id',
       expect.objectContaining({ video: 'https://cdn/clip.mp4' })
     );
-
-    mockOutletContext = { activeVenue: null };
   });
 
-  it('successfully creates a venue and navigates to dashboard', async () => {
+  it('successfully creates a venue and sends an unpaid owner to the plans', async () => {
     createVenue.mockResolvedValueOnce('new-venue-id');
     uploadVenueImages.mockResolvedValueOnce([
       'https://mock-image-url.com/1.jpg',
@@ -476,6 +508,7 @@ describe('CreateVenue Component - B2B Wizard', () => {
       target: { value: 'https://ig.com/test' },
     });
 
+    fillHours();
     fireEvent.click(screen.getByText(/Launch Venue/i));
 
     await waitFor(() => {
@@ -499,7 +532,110 @@ describe('CreateVenue Component - B2B Wizard', () => {
     expect(uploadVenueImages).toHaveBeenCalled();
 
     // 3. Success toast and routing.
-    expect(mockShowSuccess).toHaveBeenCalledWith('Venue created successfully!');
-    expect(mockNavigate).toHaveBeenCalledWith('/dashboard');
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/plans'));
+    expect(mockShowSuccess).toHaveBeenCalledWith(
+      'Venue saved. Next, choose a plan to put it on the app.'
+    );
+  });
+
+  it('asks for a suburb or city before searching', () => {
+    renderComponent();
+    fireEvent.change(screen.getByPlaceholderText(/Search by name/i), {
+      target: { value: 'Test Club' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Search Foursquare/i }));
+
+    expect(
+      screen.getByText('Enter the suburb or city to search in.')
+    ).toBeInTheDocument();
+    expect(searchFoursquarePlaces).not.toHaveBeenCalled();
+    expect(screen.getByText("My venue isn't listed")).toHaveAttribute(
+      'href',
+      expect.stringContaining('mailto:')
+    );
+  });
+
+  it('never shows a form, so never saves, when a card fails to load', async () => {
+    mockParams = { id: 'v1' };
+    getVenueById.mockRejectedValueOnce(new Error('offline'));
+    renderComponent();
+
+    const retry = await screen.findByText('Try again');
+    expect(screen.queryByText('Save Draft')).not.toBeInTheDocument();
+    expect(updateVenue).not.toHaveBeenCalled();
+
+    getVenueById.mockResolvedValueOnce(savedVenue);
+    fireEvent.click(retry);
+    expect(await screen.findByDisplayValue('Neon Nights')).toBeInTheDocument();
+  });
+
+  it('gives a live card strict saves only, on every step', async () => {
+    await renderEdit({ images: [] });
+
+    expect(screen.queryByText('Save Draft')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save Changes'));
+
+    expect(mockShowError).toHaveBeenCalledWith(
+      'Please upload at least one image.'
+    );
+    expect(updateVenue).not.toHaveBeenCalled();
+  });
+
+  it('locks the name and place of an approved venue and never writes them', async () => {
+    await renderEdit();
+
+    expect(screen.getByDisplayValue('Neon Nights')).toBeDisabled();
+    expect(screen.queryByText('Change')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Save Changes'));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/dashboard'));
+    const payload = updateVenue.mock.calls[0][1];
+    expect(payload).not.toHaveProperty('name');
+    expect(payload).not.toHaveProperty('placeId');
+    expect(payload.hours).toEqual(savedVenue.hours);
+  });
+
+  it('removes a cleared cover charge and rejects a negative one', async () => {
+    await renderEdit();
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText(/Next/i));
+    fireEvent.click(screen.getByText(/Next/i));
+    const cover = screen.getByTestId('venue-cover-charge');
+
+    fireEvent.change(cover, { target: { value: '-5' } });
+    fireEvent.click(screen.getByText('Save Changes'));
+    expect(mockShowError).toHaveBeenCalledWith(
+      'Cover charge must be 0 or more.'
+    );
+    expect(updateVenue).not.toHaveBeenCalled();
+
+    fireEvent.change(cover, { target: { value: '' } });
+    fireEvent.click(screen.getByText('Save Changes'));
+    await waitFor(() =>
+      expect(updateVenue).toHaveBeenCalledWith(
+        'v1',
+        expect.objectContaining({ coverCharge: null })
+      )
+    );
+  });
+
+  it('needs both times for each open day, and lets a day be closed', async () => {
+    const hours = {
+      ...savedVenue.hours,
+      sunday: { open: '18:00', close: '', closed: false },
+    };
+    await renderEdit({ hours });
+
+    fireEvent.click(screen.getByText('Save Changes'));
+    expect(mockShowError).toHaveBeenCalledWith(
+      'Add an opening and closing time for each day, or tick Closed.'
+    );
+    expect(updateVenue).not.toHaveBeenCalled();
+
+    // The failed save opened step 4.
+    fireEvent.click(screen.getByLabelText('sunday closed'));
+    fireEvent.click(screen.getByText('Save Changes'));
+    await waitFor(() => expect(updateVenue).toHaveBeenCalled());
+    expect(updateVenue.mock.calls[0][1].hours.sunday.closed).toBe(true);
   });
 });

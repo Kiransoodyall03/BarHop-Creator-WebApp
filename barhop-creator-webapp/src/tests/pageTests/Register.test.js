@@ -2,9 +2,10 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import Register from '../../pages/Register.js';
 import { useAuth } from '../../context/AuthContext.js';
-import { registerWithEmail } from '../../firebase/authService.js';
+import { loginWithGoogle, registerWithEmail } from '../../firebase/authService.js';
 import {
   createUserDocument,
+  getUserDocument,
   saveBusinessProfile,
 } from '../../firebase/userService.js';
 import { callCreatePaystackSubaccount } from '../../firebase/venueService.js';
@@ -40,6 +41,7 @@ jest.mock('../../firebase/authService', () => ({
 }));
 jest.mock('../../firebase/userService', () => ({
   createUserDocument: jest.fn(),
+  getUserDocument: jest.fn(),
   saveBusinessProfile: jest.fn(),
 }));
 jest.mock('../../firebase/venueService', () => ({
@@ -233,6 +235,18 @@ describe('Register Page - Business Owner Onboarding Wizard', () => {
       expect(screen.getByTestId('registration-complete')).toBeInTheDocument();
     });
     expect(registerWithEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('brings back saved details after a Google sign-in', async () => {
+    loginWithGoogle.mockResolvedValueOnce({ user: { uid: 'g1' } });
+    getUserDocument.mockResolvedValueOnce({ uid: 'g1', phone: '+27820000000' });
+    render(<Register />);
+
+    fireEvent.click(screen.getByTestId('google-button'));
+
+    expect(await screen.findByTestId('owner-phone-input')).toHaveValue(
+      '+27820000000'
+    );
   });
 
   it('resumes a signed-in but unverified owner at the owner details step', () => {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { CheckIcon } from '@heroicons/react/24/outline';
 import PricingMatrix from './PricingMatrix';
+import VenueStatusNotice from './VenueStatusNotice';
 import {
   BrandSpinner,
   Chip,
@@ -13,7 +14,7 @@ import {
 } from './ui/Brand';
 import { useAuth } from '../context/AuthContext';
 import { useError } from '../context/ErrorContext';
-import { TIER_ORDER } from '../hooks/useSubscription';
+import { payingTier, TIER_ORDER } from '../hooks/useSubscription';
 import { PLANS } from '../data/plans';
 import { SUPPORT_EMAIL } from '../data/platform';
 import {
@@ -250,7 +251,7 @@ function BillingHistory({ transactions }) {
 
 function Billing() {
   const { currentUser } = useAuth();
-  const { activeVenue } = useOutletContext() || {};
+  const { activeVenue, ownerTier } = useOutletContext() || {};
   const { showError, showSuccess } = useError();
 
   const [overview, setOverview] = useState(null);
@@ -259,7 +260,7 @@ function Billing() {
   const [portalBusy, setPortalBusy] = useState(null);
   const [showCancelModal, setShowCancelModal] = useState(false);
 
-  const currentTier = activeVenue && activeVenue.subscriptionTier;
+  const currentTier = payingTier(activeVenue, ownerTier);
   const hasActivePlan = TIER_ORDER.includes(currentTier);
   const plan = hasActivePlan ? PLANS.find((p) => p.key === currentTier) : null;
   // The webhook stores the customer code on first payment; without one
@@ -331,6 +332,7 @@ function Billing() {
 
   return (
     <div className="flex flex-col gap-8">
+      <VenueStatusNotice venue={activeVenue} />
       <section className={PANEL} data-testid="billing-current-plan">
         <div className="flex flex-wrap items-start justify-between gap-6">
           <div>
@@ -468,8 +470,8 @@ function Billing() {
             >
               Create your venue card
             </Link>{' '}
-            first — your plan activates and publishes it the moment payment
-            clears.
+            first. It goes live once your plan is paid and BarHop has approved
+            the venue.
           </p>
         )}
         <PricingMatrix

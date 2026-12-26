@@ -69,8 +69,8 @@ function GeneralTab({ currentUser }) {
               </h2>
               <p className="mt-1 font-mono text-sm text-white/60">
                 Your business banking details were confirmed through Paystack
-                when you registered. You can publish your venue and receive
-                payouts.
+                when you registered. BarHop approves each venue separately
+                before it goes live.
               </p>
             </div>
           </div>
@@ -194,9 +194,9 @@ function LegalComplianceTab({ profile, venue, onEditProfile }) {
             all custom media promoting alcohol must carry the responsible
             drinking message (&quot;Not for Persons Under the Age of 18&quot;)
             at a minimum of <span className="font-bold text-white">15%</span> of
-            the advertisement&apos;s height. BarHop overlays this automatically
-            on uploaded media, but externally produced creative remains your
-            responsibility.
+            the advertisement&apos;s height. BarHop does not add this message
+            for you: include it in your photos and video before you upload
+            them.
           </p>
         </div>
 
@@ -245,7 +245,7 @@ function LegalComplianceTab({ profile, venue, onEditProfile }) {
               <p className="mt-1 font-mono text-sm text-white/60">
                 {ficaVerified
                   ? 'Your identity and address documents are verified. Payouts and financial features are fully enabled.'
-                  : 'ID and proof-of-address verification is pending. FICA verification is required before staff payouts and split payments can be enabled.'}
+                  : 'ID and proof-of-address verification is pending. FICA verification is required before payouts can be enabled.'}
               </p>
             </div>
           </div>
