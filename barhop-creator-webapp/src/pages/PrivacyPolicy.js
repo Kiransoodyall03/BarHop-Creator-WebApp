@@ -100,7 +100,7 @@ function PrivacyPolicy() {
           <Item term="Account data">
             your email address and name, and your password if you sign up with
             email (stored by Google Firebase Authentication, not readable by
-            us). You can also sign in with Google instead.
+            us). On Android you can also sign in with Google instead.
           </Item>
           <Item term="Date of birth">
             used to confirm you are 18 or older. You cannot use the app if you
@@ -135,8 +135,8 @@ function PrivacyPolicy() {
             see “Location” below.
           </Item>
           <Item term="Visits and Wrapped">
-            the venues you visit on a night out, with the night and your
-            arrival and leaving times. Visits are recorded when you check in,
+            the venues you visit on a night out, with the night, the time you
+            arrived and the time the visit was confirmed. Visits are recorded when you check in,
             or automatically if you turn on automatic nights (see below). We
             never store your raw coordinates in a visit. Our servers use your
             visits to build monthly and annual “Wrapped” recaps. Your recaps
@@ -203,8 +203,8 @@ function PrivacyPolicy() {
             app is closed. After about 15 minutes at a venue, it records a visit
             (the venue, the night and the times, never your coordinates). LGBTQ+
             and adult venues are never recorded automatically. You can turn
-            automatic nights off at any time in the app or in your phone
-            settings.
+            automatic nights off at any time in your phone’s location settings
+            for BarHop.
           </p>
           <p>Check-ins are always manual.</p>
         </Callout>
@@ -283,10 +283,14 @@ function PrivacyPolicy() {
             with your permission, as described under “Location” in section 2.
             You can disable this at any time in your device settings.
           </Item>
-          <Item term="Advertising ID">
-            if you use the free version of the app, Google AdMob uses your
-            device’s advertising ID to show ads. You can reset or delete it in
-            your phone’s settings.
+          <Item term="Advertising">
+            if you use the free version of the app, Google AdMob shows the ads.
+            It receives device identifiers, your approximate location, the ads
+            you see and tap, and crash and performance data. On Android this
+            includes your device’s advertising ID, which you can reset or delete
+            in your phone’s settings. On iPhone we do not track you across other
+            companies’ apps and websites, we do not ask for permission to do so,
+            and we ask Google for non-personalised ads only.
           </Item>
           <Item term="Crash reports">
             when the app crashes, a report with device and app details goes to
@@ -325,9 +329,8 @@ function PrivacyPolicy() {
             laundering obligations before enabling payouts;
           </Item>
           <Item>
-            produce aggregated, de-identified footfall and demographic analytics
-            for venue dashboards — these show patterns, never individual
-            consumers;
+            count how often a venue’s card is seen, opened and liked, for venue
+            dashboards — these show totals, never individual consumers;
           </Item>
           <Item>
             communicate with you about your account, updates, and support
@@ -431,8 +434,8 @@ function PrivacyPolicy() {
             happens outside South Africa.
           </Item>
           <Item term="Google AdMob">
-            ads in the free version of the mobile app, using your device’s
-            advertising ID.
+            ads in the free version of the mobile app. See “Advertising” in
+            section 4 for what it receives.
           </Item>
           <Item term="Google Play Billing">
             payment for consumer subscriptions on Android. Google handles your card
